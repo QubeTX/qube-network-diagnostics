@@ -23,6 +23,7 @@ fn render(state: &mut Workspace, width: u16, height: u16) -> String {
 fn layout_adapts_to_portrait_medium_wide_and_wide_short() {
     assert_eq!(layout_mode(Rect::new(0, 0, 70, 30)), LayoutMode::Narrow);
     assert_eq!(layout_mode(Rect::new(0, 0, 90, 120)), LayoutMode::Narrow);
+    assert_eq!(layout_mode(Rect::new(0, 0, 90, 60)), LayoutMode::Narrow);
     assert_eq!(layout_mode(Rect::new(0, 0, 100, 30)), LayoutMode::Medium);
     assert_eq!(layout_mode(Rect::new(0, 0, 80, 25)), LayoutMode::Medium);
     assert_eq!(layout_mode(Rect::new(0, 0, 180, 45)), LayoutMode::Wide);

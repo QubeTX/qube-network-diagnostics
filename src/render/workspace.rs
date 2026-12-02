@@ -776,7 +776,8 @@ enum LayoutMode {
 }
 
 fn layout_mode(area: Rect) -> LayoutMode {
-    if area.width < 72 || area.height > area.width.saturating_mul(3) / 4 {
+    // Terminal cells are usually about twice as tall as they are wide.
+    if area.width < 72 || area.height.saturating_mul(2) > area.width {
         LayoutMode::Narrow
     } else if area.width < 140 {
         LayoutMode::Medium

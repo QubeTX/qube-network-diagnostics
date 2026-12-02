@@ -298,13 +298,20 @@ fn validate_macos_install_receipt(
 
 #[cfg(target_os = "macos")]
 fn binary_version_matches_sync(path: &Path, name: &str, expected: &str) -> bool {
-    std::process::Command::new(path)
-        .arg("--version")
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| parse_version_output(&output.stdout))
-        .is_some_and(|version| version == expected && path.file_name() == Some(OsStr::new(name)))
+    path.file_name() == Some(OsStr::new(name))
+        && std::process::Command::new(path)
+            .arg("--version")
+            .output()
+            .is_ok_and(|output| {
+                super::update::validate_installed_output(
+                    name,
+                    expected,
+                    output.status.success(),
+                    output.status.code(),
+                    &output.stdout,
+                )
+                .is_ok()
+            })
 }
 
 pub(crate) fn cargo_dist_receipt_valid(user: &InvokingUser) -> bool {
@@ -1586,15 +1593,6 @@ async fn verify_binary_version(
         &output.stdout,
     )
     .map_err(|error| format!("{}: {error}", path.display()))
-}
-
-fn parse_version_output(output: &[u8]) -> Option<String> {
-    String::from_utf8_lossy(output)
-        .split_whitespace()
-        .last()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
 }
 
 fn version_core(version: &str) -> &str {

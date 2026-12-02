@@ -379,7 +379,7 @@ pub fn run() -> io::Result<()> {
     if !interactive() {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
-            "nd300 settings requires interactive input and output",
+            "nd300 config requires interactive input and output",
         ));
     }
     let (preferences, notice) = match load() {
@@ -390,7 +390,7 @@ pub fn run() -> io::Result<()> {
     if screen_supported() {
         match TerminalSession::enter() {
             Ok(mut screen) => loop {
-                if screen.interrupted() {
+                if screen.interrupted() || !screen.active() {
                     return Err(io::Error::new(
                         io::ErrorKind::Interrupted,
                         "Settings interrupted",

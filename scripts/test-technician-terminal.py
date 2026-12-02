@@ -182,11 +182,11 @@ def main():
 
     settings = Console(command + ["config"])
     try:
-        settings.expect("settings")
+        settings.expect("ND-300 settings")
         settings.send("\r")
-        settings.expect("Live workspace")
+        settings.expect("Current")
         settings.send("\x1b")
-        settings.expect("settings")
+        settings.expect("ND-300 settings")
         settings.send("q")
         settings.finish(0)
     finally:
@@ -194,7 +194,7 @@ def main():
     print("Settings PTY passed: keyboard, chooser, and return without saving")
 
     if os.name != "nt" and len(command) == 1:
-        for arguments, landmark in [(["-t", "--tui", "--fast"], "TECHNICIAN"), (["config"], "settings")]:
+        for arguments, landmark in [(["-t", "--tui", "--fast"], "TECHNICIAN"), (["config"], "ND-300 settings")]:
             for termination in [signal.SIGTERM, signal.SIGHUP]:
                 con = Console(command + arguments)
                 try:
