@@ -601,6 +601,7 @@ impl Workspace {
         self.partial =
             results.timed_out || self.sections.iter().any(|s| s.deadline || s.interrupted);
         self.complete = true;
+        self.notice.clear();
         self.revision = self.revision.wrapping_add(1);
     }
     fn visible(&self) -> Vec<usize> {
@@ -649,7 +650,7 @@ impl Workspace {
         {
             self.raw = true;
         }
-        let readings = if self.raw {
+        let readings = if self.showing_raw() {
             Cow::Owned(section.raw_readings())
         } else {
             Cow::Borrowed(&section.readings)
@@ -672,7 +673,7 @@ impl Workspace {
         if !section.ready {
             return Cow::Owned(vec![Reading::new("Collecting", "Readings appear here as this check finishes. You can browse other sections while the scan continues.")]);
         }
-        if self.raw {
+        if self.showing_raw() {
             Cow::Owned(section.raw_readings())
         } else {
             Cow::Borrowed(&section.readings)
@@ -904,15 +905,54 @@ impl Workspace {
         }
         "Unavailable, unsupported, or skipped".into()
     }
+    fn shortcuts(&self, width: u16) -> String {
+        // Fit whole keyboard hints. At smaller widths, keep the available
+        // report actions and help before secondary navigation hints.
+        let mut hints = Vec::new();
+        let mut remaining = usize::from(width);
+        let mut offer = |hint: &'static str| {
+            let cost = hint.len() + if hints.is_empty() { 0 } else { 2 };
+            if cost <= remaining {
+                remaining -= cost;
+                hints.push(hint);
+            }
+        };
+        offer("? help");
+        if self.has_raw_evidence() {
+            offer(if self.raw { "r grouped" } else { "r raw" });
+        }
+        if self.complete {
+            offer("p print to terminal");
+        }
+        offer("j/k move");
+        offer(if width < 62 {
+            "Enter/Esc view"
+        } else {
+            "Tab pane"
+        });
+        offer("/ search");
+        offer("i explain");
+        offer("q quit");
+        hints.join("  ")
+    }
+
+    fn has_raw_evidence(&self) -> bool {
+        self.selected != 0 && !self.sections[self.selected].value.is_null()
+    }
+
+    fn showing_raw(&self) -> bool {
+        self.raw && self.has_raw_evidence()
+    }
+
     fn active_positions_mut(&mut self) -> &mut BTreeMap<&'static str, Position> {
-        if self.raw {
+        if self.showing_raw() {
             &mut self.raw_positions
         } else {
             &mut self.positions
         }
     }
     fn position(&self) -> Position {
-        let positions = if self.raw {
+        let positions = if self.showing_raw() {
             &self.raw_positions
         } else {
             &self.positions
@@ -938,7 +978,7 @@ impl Workspace {
                 && cache.unicode == self.use_unicode
         }) {
             let readings = self.readings();
-            let readings = if !self.use_unicode && !(self.raw && self.selected != 0) {
+            let readings = if !self.use_unicode && !self.showing_raw() {
                 Cow::Owned(
                     readings
                         .iter()
@@ -1042,7 +1082,7 @@ impl Workspace {
         self.notice.clear();
         match key.code {
             KeyCode::Char('q') => return Intent::Quit,
-            KeyCode::Char('p') => return Intent::Print,
+            KeyCode::Char('p' | 'P') => return Intent::Print,
             KeyCode::Char('/') => {
                 self.editing_search = true;
                 self.focus = Focus::Sections;
@@ -1055,12 +1095,22 @@ impl Workspace {
                 self.guide = true;
                 self.help_scroll = 0;
             }
-            KeyCode::Char('r') if self.selected != 0 => {
+            KeyCode::Char('r' | 'R') if self.has_raw_evidence() => {
                 self.raw = !self.raw;
                 self.focus = Focus::Readings;
-                if self.raw {
+                if self.showing_raw() {
                     self.find_reading();
                 }
+            }
+            KeyCode::Char('r' | 'R') => {
+                self.notice = if self.selected == 0 {
+                    "Select a measurement section to view raw evidence."
+                } else if !self.sections[self.selected].ready {
+                    "Raw evidence is available when this check returns measurements."
+                } else {
+                    "This check has no raw measurements."
+                }
+                .into();
             }
             KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => self.focus = Focus::Readings,
             KeyCode::Tab => {
@@ -1227,16 +1277,16 @@ fn draw(frame: &mut Frame, state: &mut Workspace, config: &Config) {
         } else if !state.notice.is_empty() {
             state.notice.clone()
         } else if !state.query.is_empty() {
-            format!("Search: {}   / edit   Esc clear", sanitize(&state.query))
-        } else if area.width < 62 {
-            "j/k move  Enter/Esc view  i explain  ? help".into()
-        } else {
-            let detail = if state.raw && state.selected != 0 {
-                "r grouped"
+            let filter = format!("Search: {}  Esc clear", sanitize(&state.query));
+            let used = Line::from(filter.as_str()).width().saturating_add(2);
+            let hints = state.shortcuts(usize::from(area.width).saturating_sub(used) as u16);
+            if hints.is_empty() {
+                filter
             } else {
-                "r raw"
-            };
-            format!("j/k move  Tab pane  / search  {detail}  i explain  ? help  p print  q quit")
+                format!("{filter}  {hints}")
+            }
+        } else {
+            state.shortcuts(area.width)
         };
         let lines = vec![Line::from(Span::styled(prompt, accent))];
         frame.render_widget(Paragraph::new(lines), chunks[2]);
@@ -1332,7 +1382,7 @@ fn draw_sections(frame: &mut Frame, state: &mut Workspace, config: &Config, area
 fn draw_readings(frame: &mut Frame, state: &mut Workspace, config: &Config, area: Rect) {
     let focused = state.focus == Focus::Readings;
     let section = &state.sections[state.selected];
-    let title = if state.raw && state.selected != 0 {
+    let title = if state.showing_raw() {
         format!("{} / raw evidence / r grouped", section.title)
     } else {
         section.title.clone()
@@ -1376,9 +1426,9 @@ const HELP: &[(&str, &str)] = &[
     ("Readings", "Up/Down or j/k scrolls every reading. PgUp/PgDown scrolls a page. Home/End jumps to the beginning/end. Long values wrap, including unbroken addresses and names."),
     ("Panes", "Tab and Shift+Tab move between sections and readings. Left or Esc returns to sections. Narrow and portrait windows show one pane at a time; Enter opens readings and Esc returns. Wide windows arrange measurement groups in columns."),
     ("Interpret results", "Press i from any section for its offline interpretation guide: what is measured, terminology, evidence limits, and practical follow-up. Scroll with j/k or PgUp/PgDown. Esc returns to the same selection and reading position. The same guides are available outside this workspace with nd300 explain [topic]."),
-    ("Raw evidence", "Grouped readings are the default. Press r from any measurement section to inspect every serialized observation, including fields that do not appear in the grouped summary. Press r again to return. Raw evidence works at every terminal size and keeps a separate scroll position."),
+    ("Raw evidence", "Grouped readings are the default. Press r or R in a section with collected measurements to inspect every serialized observation, including fields that do not appear in the grouped summary. Press r again to return. Raw evidence works at every terminal size and keeps a separate scroll position."),
     ("Search", "Press / and type a reading, value, or section name. Enter applies the filter; matching sections remain in the list and matching readings are emphasized. Esc clears a filter. Ctrl+C always cancels, even in search."),
-    ("Print", "After collection finishes, p closes this screen and prints the full technician report into terminal scrollback. It uses the existing results and does not start another scan."),
+    ("Print", "After collection finishes, p or P closes this screen and prints the report into terminal scrollback. It uses the existing results and does not start another scan."),
     ("Close", "q closes the workspace. Closing during collection cancels the scan. Ctrl+C cancels with an interrupted exit. Esc closes this help or returns to sections before exiting."),
 ];
 

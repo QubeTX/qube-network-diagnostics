@@ -7,7 +7,10 @@ For the technical version with versions, file paths, and PR links, see [CHANGELO
 ---
 
 
-## Upcoming — Windows updates
+## December 2, 2026 — Technician shortcuts, reading guides and Windows updates
+
+- The report now shows when you can inspect the underlying measurements or print the finished report to your terminal. Either uppercase or lowercase works for those shortcuts.
+- The Unix manual now includes the same explanations of ping, loss, DNS and other readings you can open inside the report.
 
 - The Windows updater can keep your installation folder when its name contains a space. Previously, Windows could display its installer instructions and wait for someone to close them.
 

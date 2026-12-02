@@ -106,17 +106,18 @@ class Console:
         raise AssertionError(f"Terminal did not display {needle!r} within {seconds}s (exit={status})")
 
     def finish(self, expected):
+        codes = (expected,) if isinstance(expected, int) else expected
         deadline = time.monotonic() + 12
         while time.monotonic() < deadline:
             if os.name == "nt":
                 if not self.child.isalive():
-                    assert self.child.exitstatus == expected, self.child.exitstatus
+                    assert self.child.exitstatus in codes, self.child.exitstatus
                     return
             else:
                 pid, status = os.waitpid(self.pid, os.WNOHANG)
                 if pid:
                     self.pid = None
-                    assert os.waitstatus_to_exitcode(status) == expected, status
+                    assert os.waitstatus_to_exitcode(status) in codes, status
                     self.assert_restored()
                     return
             time.sleep(.05)
@@ -175,7 +176,7 @@ def main():
         con.expect("Search: DNS")
         con.resize(200, 60)
         con.expect("DNS")
-        con.send("r")
+        con.send("R")
         con.expect("raw evidence")
         con.resize(45, 80)
         con.expect("raw evidence")
@@ -197,6 +198,23 @@ def main():
     finally:
         con.close()
     print("Technician PTY passed: keyboard, resize, and active-scan cancellation")
+
+    if len(command) == 1:
+        report = Console(command + ["-t", "--tui", "--fast"])
+        try:
+            report.resize(140, 38)
+            report.expect("j/k move")
+            report.send("R")
+            report.expect("Select a measurement section")
+            report.send("P")
+            report.expect("after collection finishes")
+            report.expect("p print to terminal", seconds=265)
+            report.send("P")
+            report.expect("Reading guides: nd300 explain")
+            report.finish((0, 1, 2))
+        finally:
+            report.close()
+        print("Technician PTY passed: uppercase shortcuts, terminal export and normal exit")
 
     settings = Console(command + ["config"])
     try:

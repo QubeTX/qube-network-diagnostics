@@ -5,9 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## [4.1.2] - 2026-12-02
 
 ### Fixed
+
+- Accept both cases for the technician Raw and Print shortcuts. Show Raw when the selected section has measurements and Print when the report can be sent to terminal scrollback.
+- Include the missing nd300-explain(1) manual in release archives and the crate. It contains the same eight offline guides as the CLI and the technician workspace.
 
 - Quote the registered installation directory as the value of the MSI public property when updating. Windows Installer can now parse Global and custom install paths containing spaces.
 

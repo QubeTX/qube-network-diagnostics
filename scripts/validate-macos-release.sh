@@ -72,7 +72,7 @@ trap cleanup EXIT INT TERM
 COPYFILE_DISABLE=1 tar -xJf "$archive" -C "$work_dir"
 root="${work_dir}/${archive_root}"
 
-for required in nd300 speedqx man/nd300.1 man/speedqx.1 README.md CHANGELOG.md LICENSE; do
+for required in nd300 speedqx man/nd300.1 man/nd300-explain.1 man/speedqx.1 README.md CHANGELOG.md LICENSE; do
     if [[ ! -e ${root}/${required} ]]; then
         echo "required archive entry missing: ${archive_root}/${required}" >&2
         exit 65

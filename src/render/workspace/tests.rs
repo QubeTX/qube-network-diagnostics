@@ -392,6 +392,43 @@ fn raw_evidence_is_opt_in_at_every_size_and_keeps_its_own_scroll() {
 }
 
 #[test]
+fn shortcuts_follow_available_evidence_and_completion() {
+    let mut state = Workspace::new();
+    assert!(!state.shortcuts(140).contains("r raw"));
+    assert!(!state.shortcuts(140).contains("p print"));
+    state.key(key(KeyCode::Char('R')));
+    assert!(state.notice.contains("Select a measurement"));
+    state.key(key(KeyCode::Down));
+    assert!(!state.shortcuts(80).contains("r raw"));
+    let section = state.sections[state.selected].key;
+    state.update(SectionEvent {
+        key: section,
+        status: None,
+        value: Value::Null,
+    });
+    assert!(!state.shortcuts(80).contains("r raw"));
+    state.update(SectionEvent {
+        key: section,
+        status: None,
+        value: serde_json::json!({"sample": 7}),
+    });
+    assert!(state.shortcuts(42).contains("r raw"));
+    state.key(key(KeyCode::Char('R')));
+    assert!(state.showing_raw());
+    assert!(state.shortcuts(42).contains("r grouped"));
+    state.key(key(KeyCode::Char('r')));
+    assert!(!state.showing_raw());
+    state.complete = true;
+    for width in [42, 80, 140] {
+        let hints = state.shortcuts(width);
+        assert!(hints.contains("p print to terminal"));
+        assert!(hints.len() <= width as usize);
+    }
+    assert_eq!(state.key(key(KeyCode::Char('P'))), Intent::Print);
+    assert_eq!(state.key(key(KeyCode::Char('p'))), Intent::Print);
+}
+
+#[test]
 fn contextual_guide_scrolls_and_returns_to_the_same_reading() {
     let mut state = Workspace::new();
     state.selected = state.sections.iter().position(|s| s.key == "dns").unwrap();

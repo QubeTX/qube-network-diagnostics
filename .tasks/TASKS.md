@@ -14,6 +14,8 @@
 
 ## Active
 
+- [ ] **Ship technician shortcut and reading-guide fixes** - make available actions visible, package the Unix guide, and verify the public release and workstation upgrade (owner codex) #key412
+
 - [ ] **Fix Windows MSI self-updates from paths with spaces** - publish verified MSI property quoting; direct recovery documented for affected clients (owner codex) #msiarg
 
 - [ ] **Compare live SpeedQX with Ookla and assess measurement accuracy** - alternating browser trials, inspect both measurement contracts, retain limits and correct demonstrated flaws (owner codex) #sqcmp
