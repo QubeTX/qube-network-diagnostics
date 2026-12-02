@@ -83,7 +83,9 @@ pub async fn browse(
                 // Crossterm reads stay on this task; no detached blocking reader
                 // can consume keys after the alternate screen has closed.
                 for _ in 0..32 {
-                    match event::poll(Duration::ZERO) {
+                    // Crossterm's Unix TTY backend performs no poll for a
+                    // zero timeout. Keep this positive and shorter than one frame.
+                    match event::poll(Duration::from_millis(2)) {
                         Ok(false) => break,
                         Ok(true) => match event::read() {
                             Ok(Event::Key(key)) => { dirty = true; match state.key(key) {
