@@ -1887,6 +1887,33 @@ fn verify_post_install(expected: &str) -> Result<(), String> {
     ))
 }
 
+#[cfg(windows)]
+fn set_msi_install_folder(
+    command: &mut tokio::process::Command,
+    path: &std::path::Path,
+) -> Result<(), StrategyError> {
+    use std::os::windows::ffi::OsStrExt;
+
+    if !path.is_absolute()
+        || path
+            .as_os_str()
+            .encode_wide()
+            .any(|unit| unit < 32 || unit == u16::from(b'"'))
+    {
+        return Err(StrategyError::Preflight(
+            "Invalid registered MSI installation directory".into(),
+        ));
+    }
+    // Windows Installer parses public properties before it handles a normal
+    // argv. Only quote the value. Quoting the entire NAME=value argument
+    // opens msiexec's usage dialog when the directory contains a space.
+    let mut property = std::ffi::OsString::from("APPLICATIONFOLDER=\"");
+    property.push(path.components().collect::<std::path::PathBuf>());
+    property.push("\"");
+    command.raw_arg(property);
+    Ok(())
+}
+
 /// Download the matching MSI, verify its SHA256, re-run it via
 /// `msiexec /i /qb- /norestart`, then re-exec the binary with `--version` to
 /// confirm the file replacement actually took effect.
@@ -1927,7 +1954,7 @@ async fn try_msi_install(url: &str, latest: &str) -> Result<(), StrategyError> {
         // second pair into the edition's default directory.
         if let Some(owner) = std::env::current_exe().ok()
             .and_then(|exe| registered_install_owner(&exe)) {
-            command.arg(format!("APPLICATIONFOLDER={}", owner.install_location.display()));
+            set_msi_install_folder(&mut command, &owner.install_location)?;
         }
         let child = command.spawn()
             .map_err(|e| StrategyError::Preflight(format!("Failed to spawn msiexec: {}", e)))?;
@@ -2498,6 +2525,39 @@ fn normalize_product_code(raw: &str) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn msiexec_public_property_quotes_only_the_registered_directory() {
+        use std::path::Path;
+
+        let shell = crate::actions::uninstall::system_powershell_path().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("command-line.ps1");
+        std::fs::write(&script,
+            "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)\n[Console]::WriteLine([Environment]::CommandLine)"
+        ).unwrap();
+        let mut command = tokio::process::Command::new(shell);
+        command
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+            ])
+            .arg(script);
+        for input in [r"C:\Program Files\nd300\", r"D:\工具 Suite", r"C:\nd300"] {
+            super::set_msi_install_folder(&mut command, Path::new(input)).unwrap();
+        }
+        for invalid in ["relative", "C:\\bad\\\0path", r#"C:\bad"property"#] {
+            assert!(super::set_msi_install_folder(&mut command, Path::new(invalid)).is_err());
+        }
+        let output = command.output().await.unwrap();
+        assert!(output.status.success());
+        let actual = String::from_utf8(output.stdout).unwrap();
+        assert!(actual.trim_end().ends_with(r#"APPLICATIONFOLDER="C:\Program Files\nd300" APPLICATIONFOLDER="D:\工具 Suite" APPLICATIONFOLDER="C:\nd300""#), "{actual}");
+    }
+
     use super::*;
 
     #[test]

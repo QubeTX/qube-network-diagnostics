@@ -621,6 +621,8 @@ locations and prints manual guidance instead.
 
 ### Windows installer-aware self-update
 
+If the 4.1.0 or 4.1.1 MSI updater opens the Windows Installer usage dialog, close it and open the matching MSI from the release downloads. Select the existing installation folder if you use a custom location. Confirm the upgrade with `nd300 --version` and `speedqx --version`. [Windows downloads](https://reports.qubetx.com/nd300#install)
+
 If you installed via one of the four first-class Windows installers (MSI/EXE × Global/Corporate — see [Installation](#windows-installers-msi--exe-global--corporate)), `nd300 update` matches the running executable to its normalized HKCU/HKLM Add/Remove Programs record and downloads the **matching** installer for an in-place upgrade — rather than switching you to a different installer/format. The `HKCU\Software\ND300\InstallSource` marker and known install path are fallbacks, not unconditional authority. A binary in `.cargo\bin`, or a single proven registered owner, overrides a contradictory stale marker.
 
 Standalone Windows updates run the exact-release installer script through native
