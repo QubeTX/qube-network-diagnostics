@@ -216,11 +216,15 @@ speedqx --json
 ```
 
 
+Bare `nd300` and `nd300 --fast` both show Internet ping in milliseconds and the number of public hosts that replied. Each replying host contributes one average RTT. The speed test has its own HTTP latency measurement.
+
 ### Live technician workspace
 
 Run `nd300 -t` in a terminal to browse findings as checks finish. Use `nd300 -t --fast` to skip throughput and loaded-latency traffic. Up/Down or j/k selects a section, Enter opens its readings, Esc goes back, / searches, and ? lists the keys. After collection, p prints the report to scrollback and q closes it with the diagnostic exit code. Quitting a scan in progress interrupts it.
 
-The workspace follows the terminal size. Narrow panes show the index or a full-width reading. Wider terminals show both, with a third evidence pane on large displays. Long values wrap. `nd300 -t --plain` prints the text report directly. Piping output also prints text. `nd300 -t --json` writes JSON for automation.
+The overview puts exceptions first, followed by connection, performance and reachability readings. Open a section for named adapters, addresses, services or probe destinations. Narrow windows show one pane at a time. Wider windows keep navigation beside the readings and use extra space for related measurement groups. Press **r** in a section for raw evidence and **i** for its interpretation guide. Esc returns to the same section.
+
+`nd300 -t --plain` prints the overview and a compact index of technician findings. Piping output uses the same format. Use `nd300 -t --plain --verbose` for an expanded text report or `nd300 -t --json` for all collected fields. Run `nd300 explain` to list the offline reading guides. For example, `nd300 explain ping` covers RTT, jitter, probe coverage and loss without starting a scan.
 
 Open `nd300 config` or `nd300 --config` to set the technician display, characters, color and speed-test preference for your interactive scans. `--tui` with `-t` opens the workspace for one run and `--speed` includes the speed test. Scripts and recovery commands use their command-line settings. M-Lab publication still requires explicit consent.
 

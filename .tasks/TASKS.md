@@ -14,6 +14,8 @@
 
 ## Active
 
+- [ ] **Make network readings scannable** - measured ping, grouped technician findings and optional interpretation guides (owner codex) #scanui
+
 - [ ] **Compare live SpeedQX with Ookla and assess measurement accuracy** - alternating browser trials, inspect both measurement contracts, retain limits and correct demonstrated flaws (owner codex) #sqcmp
   - [ ] Record predeclared alternating live comparisons on the same connection
   - [x] Evaluate primary-source methods and SpeedQX implementation against an explicit measurement target

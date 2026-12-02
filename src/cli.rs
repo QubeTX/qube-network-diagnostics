@@ -16,7 +16,7 @@ use crate::speedtest::TestDuration;
     after_long_help = "EXAMPLES:\n\
         \x20 nd300              Run standard diagnostics\n\
         \x20 nd300 -t           Open live technician diagnostics\n\
-        \x20 nd300 -t --plain   Print the full technician report\n\
+        \x20 nd300 -t --plain   Print the grouped technician report\n\
         \x20 nd300 config       Set account preferences\n\
         \x20 nd300 dns          Change DNS servers and verify connectivity\n\
         \x20 nd300 -d           Same as 'nd300 dns' (legacy flag form)\n\
@@ -77,7 +77,7 @@ pub struct Nd300Cli {
     #[arg(long, help_heading = "Output", global = true)]
     pub no_color: bool,
 
-    /// Show additional debug/trace information
+    /// Include additional diagnostic details and expand the printed technician report
     #[arg(long, help_heading = "Output", global = true)]
     pub verbose: bool,
 
@@ -135,6 +135,12 @@ pub struct Nd300Cli {
 /// going forward; the flag form is kept so existing scripts continue to work.
 #[derive(Subcommand, Debug, Clone)]
 pub enum Nd300Command {
+    /// Read an offline guide to diagnostic results. Omit TOPIC to list the guides.
+    Explain {
+        /// Topic from the guide index, such as ping, dns, ports, or speed.
+        topic: Option<String>,
+    },
+
     /// Configure the current account's interactive ND-300 reports
     #[command(long_flag = "config")]
     Config,

@@ -7,6 +7,11 @@ For the technical version with versions, file paths, and PR links, see [CHANGELO
 ---
 
 
+## December 1, 2026 — Ping and clearer network reports
+
+- The standard and fast checks now show how long a ping took and how many destinations answered.
+- Technician reports put problems and key readings first. You can open a named section for measurements, inspect the underlying evidence, or bring up a guide when you want to understand a result.
+
 ## December 1, 2026 — Live technician reports and Windows update progress
 
 - Browse technician readings while checks run. The report fits the terminal and keeps completed findings if time runs out.

@@ -131,7 +131,7 @@ fn search_finds_reading_values_and_escape_clears_without_quitting() {
 }
 
 #[test]
-fn overview_lists_failures_before_successes_without_deep_verdicts() {
+fn overview_leads_with_issues_then_connection_performance_and_reachability() {
     let mut state = Workspace::new();
     state.update(SectionEvent {
         key: "adapters",
@@ -155,9 +155,25 @@ fn overview_lists_failures_before_successes_without_deep_verdicts() {
         .unwrap();
     let okay = readings.iter().position(|r| r.value == "Healthy").unwrap();
     assert!(fail < okay);
-    assert!(readings
+    let headings: Vec<_> = readings
         .iter()
-        .any(|r| r.label == "Issues to review" && r.value == "1"));
+        .filter(|r| r.kind == ReadingKind::Heading)
+        .map(|r| r.value.as_str())
+        .collect();
+    assert_eq!(
+        headings,
+        [
+            "Needs attention",
+            "Connection",
+            "Performance",
+            "Reachability",
+            "Scan coverage"
+        ]
+    );
+    assert!(!readings
+        .iter()
+        .any(|r| r.value.contains("readings available")));
+    assert!(readings.iter().any(|r| r.label == "In progress"));
 }
 
 #[test]
@@ -299,11 +315,290 @@ fn ascii_panes_use_ascii_borders_and_large_collections_reach_the_end() {
     let section_key = state.sections[state.selected].key;
     state.update(SectionEvent { key: section_key, status: None, value: Value::Array((0..10_000).map(|index| serde_json::json!({"entry":index,"address": format!("203.0.113.{}", index % 255)})).collect()) });
     state.focus = Focus::Readings;
+    state.key(key(KeyCode::Char('r')));
     render(&mut state, 80, 25);
     state.key(key(KeyCode::End));
     assert!(render(&mut state, 80, 25).contains("9999"));
-    let anchor = state.positions[section_key];
+    let anchor = state.raw_positions[section_key];
     render(&mut state, 100, 40);
     state.key(key(KeyCode::Up));
-    assert_ne!(state.positions[section_key], anchor);
+    assert_ne!(state.raw_positions[section_key], anchor);
+}
+
+#[test]
+fn grouped_layout_reflows_preserves_values_and_exposes_both_columns() {
+    let readings = vec![
+        Reading::heading("Connection"),
+        Reading::new("Address", "2001:db8:abcd:1234:5678:90ab:cdef:1234"),
+        Reading::new(
+            "Interface",
+            "Ethernet with a complete descriptive adapter name",
+        ),
+        Reading::heading("Performance"),
+        Reading::new("Latency", "14.7 ms"),
+        Reading::new("Loss", "0.0% across 30 measured replies"),
+    ];
+    let wide = wrap_readings(&readings, 120, "14.7");
+    assert!(wide.iter().any(|line| line.right.is_some()));
+    let latency_row = line_at(
+        &wide,
+        Position {
+            reading: 4,
+            offset: 0,
+        },
+    );
+    assert!(wide[latency_row]
+        .right
+        .as_ref()
+        .is_some_and(|line| line.text.contains("14.7") && line.matched));
+    let narrow = wrap_readings(&readings, 28, "");
+    assert!(narrow.iter().all(|line| line.right.is_none()));
+    let address: String = narrow
+        .iter()
+        .filter(|line| line.position.reading == 1)
+        .map(|line| line.text.as_str())
+        .collect();
+    assert!(address.contains("2001:db8:abcd:1234:5678:90ab:cdef:1234"));
+    assert!(narrow
+        .iter()
+        .all(|line| Line::from(line.text.as_str()).width() <= 28));
+}
+
+#[test]
+fn raw_evidence_is_opt_in_at_every_size_and_keeps_its_own_scroll() {
+    let mut state = Workspace::new();
+    state.update(SectionEvent {
+        key: "gateway", status: Some(DiagnosticResult::ok("Gateway", "Responding")),
+        value: serde_json::json!({"ip":"192.0.2.1", "reachable":true, "latency_ms":2.4, "packets_requested":3, "packets_sent":3, "packets_received":3, "probe_evidence":"complete", "implementation_record":"raw-only-detail"}),
+    });
+    state.selected = state
+        .sections
+        .iter()
+        .position(|s| s.key == "gateway")
+        .unwrap();
+    state.focus = Focus::Readings;
+    for width in [42, 80, 180] {
+        let grouped = render(&mut state, width, 30);
+        assert!(grouped.contains("192.0.2.1"));
+        assert!(!grouped.contains("raw-only-detail"));
+        state.key(key(KeyCode::Char('r')));
+        assert!(state.raw);
+        assert!(render(&mut state, width, 30).contains("raw evidence"));
+        state.key(key(KeyCode::End));
+        assert!(render(&mut state, width, 30).contains("raw-only-detail"));
+        state.key(key(KeyCode::Char('r')));
+        assert!(!state.raw);
+    }
+}
+
+#[test]
+fn contextual_guide_scrolls_and_returns_to_the_same_reading() {
+    let mut state = Workspace::new();
+    state.selected = state.sections.iter().position(|s| s.key == "dns").unwrap();
+    state.focus = Focus::Readings;
+    state.positions.insert(
+        "dns",
+        Position {
+            reading: 3,
+            offset: 12,
+        },
+    );
+    let anchor = state.positions["dns"];
+    state.key(key(KeyCode::Char('i')));
+    assert!(state.guide);
+    let first = render(&mut state, 44, 12);
+    assert!(first.contains("Esc back / Guide"));
+    state.key(key(KeyCode::End));
+    let last = render(&mut state, 44, 12);
+    assert_ne!(first, last);
+    assert_eq!(state.key(key(KeyCode::Esc)), Intent::None);
+    assert!(!state.guide);
+    assert_eq!(state.sections[state.selected].key, "dns");
+    assert_eq!(state.positions["dns"], anchor);
+    assert_eq!(state.focus, Focus::Readings);
+    state.selected = 0;
+    state.key(key(KeyCode::Char('i')));
+    assert!(render(&mut state, 80, 25).contains("Reading the report"));
+}
+
+#[test]
+fn narrow_guides_keep_the_return_control_visible_before_long_topic_titles() {
+    let mut state = Workspace::new();
+    state.selected = state
+        .sections
+        .iter()
+        .position(|s| s.key == "dns_benchmark")
+        .unwrap();
+    state.key(key(KeyCode::Char('i')));
+    for (width, height) in [(45, 80), (28, 12), (12, 8)] {
+        let screen = render(&mut state, width, height);
+        assert!(
+            screen.contains("Esc back"),
+            "return hint missing at {width}x{height}"
+        );
+    }
+    let screen = render(&mut state, 45, 80);
+    assert!(screen.contains("DNS resolution, cache and validation"));
+    state.key(key(KeyCode::Esc));
+    assert!(!state.guide);
+    assert_eq!(state.sections[state.selected].key, "dns_benchmark");
+}
+
+#[test]
+fn overview_snapshot_reports_measurements_and_missing_evidence_honestly() {
+    let mut state = Workspace::new();
+    state.update(SectionEvent { key: "gateway", status: Some(DiagnosticResult::ok("Gateway", "Healthy")), value: serde_json::json!({"ip":"192.0.2.1","latency_ms":2.4,"reachable":true,"packets_received":3,"packets_sent":3}) });
+    state.update(SectionEvent { key: "speed", status: Some(DiagnosticResult::ok("Speed", "Measured")), value: serde_json::json!({"measurement":{"download":{"sustainedMbps":419.8},"upload":{"sustainedMbps":null}},"download_mbps":419.8,"upload_mbps":0.0}) });
+    state.update(SectionEvent {
+        key: "packet_loss",
+        status: None,
+        value: serde_json::json!([{"label":"Cloudflare","loss_pct":null}]),
+    });
+    let snapshot = state.overview();
+    assert!(snapshot
+        .iter()
+        .any(|r| r.label == "Gateway" && r.value.contains("192.0.2.1")));
+    assert!(snapshot
+        .iter()
+        .any(|r| r.label == "Throughput" && r.value == "Down 419.8 Mbps / Up unavailable"));
+    assert!(snapshot
+        .iter()
+        .any(|r| r.label == "Sustained loss" && r.value.contains("measurement unavailable")));
+    assert!(!snapshot
+        .iter()
+        .any(|r| r.label == "Sustained loss" && r.value.contains("0.0%")));
+}
+
+#[test]
+fn deep_assessments_surface_in_overview_and_navigation_without_core_verdicts() {
+    let mut state = Workspace::new();
+    for (section_key, value) in [
+        (
+            "dns_benchmark",
+            serde_json::json!({"level":"fail","assessment":"DNS hijack detected: non-existent domains resolve","hijack_detected":true}),
+        ),
+        (
+            "wifi",
+            serde_json::json!([
+                {"interface":"wlan0","level":"ok","assessment":"Strong signal"},
+                {"interface":"wlan1","level":"fail","assessment":"Weak signal: move closer to the access point"}
+            ]),
+        ),
+        (
+            "bufferbloat",
+            serde_json::json!({"measurement":"partial","description":"One direction measured; overall grade unavailable","download_evidence":"measured","download_grade":"F","download_bloat_ms":450.2,"upload_evidence":"no_verified_transfer","upload_grade":"F","upload_bloat_ms":700}),
+        ),
+    ] {
+        state.update(SectionEvent {
+            key: section_key,
+            status: None,
+            value,
+        });
+    }
+    let overview = state.overview();
+    for expected in [
+        "DNS hijack detected",
+        "wlan1: Weak signal",
+        "Download grade F",
+    ] {
+        assert!(
+            overview
+                .iter()
+                .any(|reading| reading.label.starts_with("OBS FAIL")
+                    && reading.value.contains(expected)),
+            "missing finding: {expected}"
+        );
+    }
+    assert!(!overview
+        .iter()
+        .any(|reading| reading.value.contains("Upload grade F")));
+    assert!(overview
+        .iter()
+        .any(|reading| reading.label == "Finding scope"
+            && reading.value.contains("Only core verdicts")));
+    for section_key in ["dns_benchmark", "wifi", "bufferbloat"] {
+        let section = state
+            .sections
+            .iter()
+            .find(|section| section.key == section_key)
+            .unwrap();
+        assert_eq!(section.marker(), "FAIL");
+        assert!(section.status.is_none() && !section.core);
+    }
+    let core_statuses: Vec<_> = state
+        .sections
+        .iter()
+        .filter(|section| section.core)
+        .map(|section| section.status.is_none())
+        .collect();
+    assert!(core_statuses.iter().all(|missing| *missing));
+    let dns = state
+        .sections
+        .iter_mut()
+        .find(|section| section.key == "dns_benchmark")
+        .unwrap();
+    dns.deadline = true;
+    assert_eq!(dns.marker(), "TIME");
+    assert!(!state
+        .overview()
+        .iter()
+        .any(|reading| reading.value.contains("DNS hijack detected")));
+}
+
+#[test]
+fn unmeasured_and_healthy_deep_data_do_not_create_findings() {
+    for value in [
+        serde_json::json!({"measurement":"unavailable","grade":"F","download_grade":"F","download_evidence":"no_verified_transfer","download_bloat_ms":500}),
+        serde_json::json!({"measurement":"complete","grade":"A","download_grade":"A","download_evidence":"measured","download_bloat_ms":10}),
+    ] {
+        assert!(observation_findings("bufferbloat", &value).is_empty());
+    }
+    assert!(observation_findings(
+        "wifi",
+        &serde_json::json!([{"level":"ok","assessment":"Strong signal"}])
+    )
+    .is_empty());
+    assert!(observation_findings("dns_benchmark", &serde_json::json!({"level":"fail"})).is_empty());
+}
+
+#[test]
+fn ascii_grouped_chrome_avoids_typographic_separators_and_raw_keeps_evidence() {
+    let mut state = Workspace::new();
+    state.update(SectionEvent {
+        key: "gateway",
+        status: Some(DiagnosticResult::ok("Gateway", "Router — reachable")),
+        value: serde_json::json!({"ip":"192.0.2.1", "note":"literal · evidence"}),
+    });
+    state.selected = state
+        .sections
+        .iter()
+        .position(|section| section.key == "gateway")
+        .unwrap();
+    state.focus = Focus::Readings;
+    let mut terminal = Terminal::new(TestBackend::new(100, 30)).unwrap();
+    let config = Config::default().with_ascii().with_colors(false);
+    terminal
+        .draw(|frame| draw(frame, &mut state, &config))
+        .unwrap();
+    let grouped: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(grouped.contains("Router - reachable"));
+    assert!(!grouped.contains('—'));
+    state.key(key(KeyCode::Char('r')));
+    terminal
+        .draw(|frame| draw(frame, &mut state, &config))
+        .unwrap();
+    let raw: String = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(|cell| cell.symbol())
+        .collect();
+    assert!(raw.contains("literal · evidence"));
 }

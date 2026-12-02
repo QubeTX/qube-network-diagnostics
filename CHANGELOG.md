@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.1] - 2026-12-01
+
+### Changed
+
+- Show measured ICMP ping and responding-host coverage in standard and fast reports. Keep missing measurements distinct from zero latency.
+- Group technician findings by connection, performance and reachability. Show named interfaces, destinations and services, bound large inventories, and provide raw evidence on demand. Print a compact technician report by default, with the expanded export available through `--plain --verbose`.
+- Add offline interpretation guides through `nd300 explain [topic]` and contextual help from each technician section.
+
 ## [4.1.0] - 2026-12-01
 
 ### Added

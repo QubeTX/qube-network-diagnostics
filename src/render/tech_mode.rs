@@ -4,6 +4,9 @@ use crate::render::color::{colorize_status, dim};
 use crate::render::table::ReportBuilder;
 
 pub fn render(results: &DiagnosticResults, config: &Config) -> String {
+    if !config.verbose {
+        return super::workspace::print::render(results, config);
+    }
     let label_width = 16;
     let data_width = 40;
     let chars = config.box_chars();
