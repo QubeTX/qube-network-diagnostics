@@ -5,6 +5,7 @@ pub mod diagnostics;
 pub mod error;
 pub mod platform;
 pub mod render;
+pub mod settings;
 pub mod speedtest;
 
 pub use config::Config;

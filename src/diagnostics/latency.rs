@@ -7,12 +7,17 @@ use super::DiagnosticResult;
 pub struct LatencyResult {
     pub host: String,
     pub label: String,
-    pub reachable: bool,
+    pub reachable: Option<bool>,
     pub min_ms: Option<f64>,
     pub avg_ms: Option<f64>,
     pub max_ms: Option<f64>,
     pub jitter_ms: Option<f64>,
-    pub packet_loss: f64,
+    pub packet_loss: Option<f64>,
+    pub packets_requested: u32,
+    pub packets_sent: Option<u32>,
+    pub packets_received: Option<u32>,
+    pub echo_replies_observed: u32,
+    pub probe_evidence: ping::PingEvidence,
 }
 
 const TARGETS: &[(&str, &str)] = &[
@@ -51,15 +56,25 @@ pub async fn check() -> (DiagnosticResult, Vec<LatencyResult>) {
 /// - ≥2 reachable → average-based thresholds (>200ms high, >100ms moderate),
 ///   plus the partial-reachability Warn when one target is still missing
 fn latency_verdict(results: &[LatencyResult]) -> DiagnosticResult {
-    let reachable = results.iter().filter(|r| r.reachable).count();
+    let reachable = results.iter().filter(|r| r.reachable == Some(true)).count();
     let total = results.len();
+    let unavailable = results
+        .iter()
+        .filter(|r| r.probe_evidence != ping::PingEvidence::Complete)
+        .count();
+    if unavailable > 0 || total == 0 {
+        return DiagnosticResult::skip(
+            "Latency",
+            format!("Probe incomplete: {reachable}/{total} endpoints replied; {unavailable} unavailable"),
+        );
+    }
 
     if reachable == 0 {
         return DiagnosticResult::fail("Latency", "All endpoints unreachable");
     }
 
     if reachable == 1 {
-        if let Some(only) = results.iter().find(|r| r.reachable) {
+        if let Some(only) = results.iter().find(|r| r.reachable == Some(true)) {
             let lat = only
                 .avg_ms
                 .map(|l| format!("{:.0}ms", l))
@@ -97,38 +112,24 @@ fn latency_verdict(results: &[LatencyResult]) -> DiagnosticResult {
 }
 
 async fn ping_multiple(host: &str, label: &str, count: u32) -> LatencyResult {
-    match ping::run_ping(host, count).await {
-        Some(stdout) => {
-            let stats = ping::parse_ping(&stdout, count);
-            if stats.received() == 0 {
-                unreachable_result(host, label)
-            } else {
-                LatencyResult {
-                    host: host.to_string(),
-                    label: label.to_string(),
-                    reachable: true,
-                    min_ms: stats.min_ms(),
-                    avg_ms: stats.avg_ms(),
-                    max_ms: stats.max_ms(),
-                    jitter_ms: stats.jitter_ms(),
-                    packet_loss: stats.packet_loss_pct,
-                }
-            }
-        }
-        None => unreachable_result(host, label),
-    }
+    result_from_stats(host, label, &ping::run_ping(host, count).await)
 }
 
-fn unreachable_result(host: &str, label: &str) -> LatencyResult {
+fn result_from_stats(host: &str, label: &str, stats: &ping::PingStats) -> LatencyResult {
     LatencyResult {
         host: host.to_string(),
         label: label.to_string(),
-        reachable: false,
-        min_ms: None,
-        avg_ms: None,
-        max_ms: None,
-        jitter_ms: None,
-        packet_loss: 100.0,
+        reachable: stats.reachable(),
+        min_ms: stats.min_ms(),
+        avg_ms: stats.avg_ms(),
+        max_ms: stats.max_ms(),
+        jitter_ms: stats.jitter_ms(),
+        packet_loss: stats.packet_loss_pct,
+        packets_requested: stats.requested,
+        packets_sent: stats.sent,
+        packets_received: stats.replies,
+        echo_replies_observed: stats.received(),
+        probe_evidence: stats.evidence,
     }
 }
 
@@ -141,12 +142,17 @@ mod tests {
         LatencyResult {
             host: "192.0.2.1".to_string(),
             label: label.to_string(),
-            reachable,
+            reachable: Some(reachable),
             min_ms: avg_ms,
             avg_ms,
             max_ms: avg_ms,
             jitter_ms: None,
-            packet_loss: if reachable { 0.0 } else { 100.0 },
+            packet_loss: Some(if reachable { 0.0 } else { 100.0 }),
+            packets_requested: 6,
+            packets_sent: Some(6),
+            packets_received: Some(if reachable { 6 } else { 0 }),
+            echo_replies_observed: if reachable { 6 } else { 0 },
+            probe_evidence: ping::PingEvidence::Complete,
         }
     }
 
@@ -224,5 +230,34 @@ mod tests {
             target("OpenDNS", false, None),
         ];
         assert_eq!(latency_verdict(&results).status, DiagnosticStatus::Fail);
+    }
+
+    #[test]
+    fn unavailable_probe_is_not_failed_reachability_or_fabricated_loss() {
+        for evidence in [
+            ping::PingEvidence::ToolUnavailable,
+            ping::PingEvidence::TimedOut,
+            ping::PingEvidence::Unparseable,
+            ping::PingEvidence::Incomplete,
+        ] {
+            let result = result_from_stats(
+                "192.0.2.1",
+                "test",
+                &ping::PingStats::unavailable(6, evidence),
+            );
+            assert_eq!(result.packet_loss, None);
+            assert_eq!(result.reachable, None);
+            assert_eq!(result.packets_sent, None);
+            assert_eq!(latency_verdict(&[result]).status, DiagnosticStatus::Skip);
+        }
+    }
+
+    #[test]
+    fn actual_no_reply_measurement_retains_counts_and_loss() {
+        let stats = ping::parse_ping("6 packets transmitted, 0 received, 100% packet loss", 6);
+        let result = result_from_stats("192.0.2.1", "test", &stats);
+        assert_eq!(result.packets_sent, Some(6));
+        assert_eq!(result.packets_received, Some(0));
+        assert_eq!(result.packet_loss, Some(100.0));
     }
 }

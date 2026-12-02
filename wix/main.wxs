@@ -90,6 +90,8 @@
         <!-- The package retires a running canonical binary through MoveFiles before
              InstallFiles. Keep Restart Manager from terminating the updater before
              that transactional rename can release the canonical path. -->
+        <!-- Carry the chosen install directory into an elevated MSI transaction. -->
+        <Property Id='APPLICATIONFOLDER' Secure='yes'/>
         <Property Id='MSIRESTARTMANAGERCONTROL' Value='Disable'/>
 
         <Media Id='1' Cabinet='media1.cab' EmbedCab='yes' DiskPrompt='CD-ROM #1'/>

@@ -13,7 +13,7 @@ pub async fn collect() -> Option<Vec<MtuInfo>> {
     {
         let mut cmd = crate::platform::system_command("netsh");
         cmd.args(["interface", "ipv4", "show", "subinterfaces"]);
-        if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
+        if let Some(output) = super::topology::observe(cmd, super::util::QUICK).await {
             let text = String::from_utf8_lossy(&output.stdout);
             for line in text.lines() {
                 let parts: Vec<&str> = line.split_whitespace().collect();
@@ -35,7 +35,7 @@ pub async fn collect() -> Option<Vec<MtuInfo>> {
     {
         let mut cmd = crate::platform::system_command("ip");
         cmd.args(["link", "show"]);
-        if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
+        if let Some(output) = super::topology::observe(cmd, super::util::QUICK).await {
             let text = String::from_utf8_lossy(&output.stdout);
             for line in text.lines() {
                 if line.contains("mtu") {
@@ -64,7 +64,7 @@ pub async fn collect() -> Option<Vec<MtuInfo>> {
     #[cfg(target_os = "macos")]
     {
         let cmd = crate::platform::system_command("ifconfig");
-        if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
+        if let Some(output) = super::topology::observe(cmd, super::util::QUICK).await {
             let text = String::from_utf8_lossy(&output.stdout);
             let mut current_iface = String::new();
 
@@ -260,7 +260,7 @@ async fn probe_df(payload: u32) -> Option<bool> {
 
     let mut cmd = crate::platform::system_command("ping");
     cmd.args(&args);
-    let output = super::util::run_with_timeout(cmd, super::util::SLOW).await?;
+    let output = super::topology::observe(cmd, super::util::SLOW).await?;
     Some(output.status.success())
 }
 

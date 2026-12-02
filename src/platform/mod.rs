@@ -9,6 +9,36 @@ pub(crate) use command::system_command;
 #[cfg(windows)]
 pub(crate) use command::system_std_command;
 
+/// Wait for any supported operator/process-manager interruption. Unix service
+/// managers commonly use SIGTERM, and terminal/session loss can deliver
+/// SIGHUP. Return to the caller to run its normal cleanup.
+pub async fn interrupt_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{signal, SignalKind};
+
+        let term = signal(SignalKind::terminate());
+        let hup = signal(SignalKind::hangup());
+        match (term, hup) {
+            (Ok(mut term), Ok(mut hup)) => {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {},
+                    _ = term.recv() => {},
+                    _ = hup.recv() => {},
+                }
+            }
+            _ => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+        }
+    }
+
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+    }
+}
+
 pub fn platform_name() -> &'static str {
     #[cfg(windows)]
     {

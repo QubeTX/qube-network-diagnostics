@@ -128,7 +128,10 @@ fn format_types(types: &BTreeSet<String>) -> String {
 
 pub async fn check() -> (DiagnosticResult, Vec<AdapterInfo>) {
     let adapters = collect_adapters().await;
+    summarize(adapters)
+}
 
+fn summarize(adapters: Vec<AdapterInfo>) -> (DiagnosticResult, Vec<AdapterInfo>) {
     let error_count = adapters.iter().filter(|a| a.status == "Error").count();
     let disabled_count = adapters.iter().filter(|a| a.status == "Disabled").count();
     let active_count = adapters.iter().filter(|a| a.status == "Active").count();
@@ -161,6 +164,10 @@ pub async fn check() -> (DiagnosticResult, Vec<AdapterInfo>) {
                 format_types(&disabled_types),
             ),
         )
+    } else if adapters.is_empty()
+        || (active_count == 0 && adapters.iter().any(|a| a.status == "Unknown"))
+    {
+        DiagnosticResult::skip("Adapters", "Adapter state unavailable")
     } else if active_count == 0 {
         DiagnosticResult::fail("Adapters", "No active network adapters found")
     } else {
@@ -187,7 +194,8 @@ async fn collect_adapters() -> Vec<AdapterInfo> {
 
     #[cfg(target_os = "linux")]
     {
-        collect_adapters_linux().await
+        let snapshot = super::topology::TopologySnapshot::for_current_run();
+        collect_adapters_linux(&snapshot.native().await.interfaces).await
     }
 }
 
@@ -458,8 +466,21 @@ async fn collect_adapters_macos() -> Vec<AdapterInfo> {
 
     let mut cmd = crate::platform::system_command("networksetup");
     cmd.args(["-listallhardwareports"]);
-    if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
+    let (ports, iface_output) = tokio::join!(
+        super::topology::observe(cmd, super::util::QUICK),
+        super::topology::observe(
+            crate::platform::system_command("ifconfig"),
+            super::util::QUICK
+        ),
+    );
+    if let Some(output) = ports {
         let text = String::from_utf8_lossy(&output.stdout);
+        let ifconfig = iface_output
+            .as_ref()
+            .map(|out| String::from_utf8_lossy(&out.stdout))
+            .unwrap_or_default();
+        let operational =
+            super::interfaces::parse_macos_operational(&ifconfig, &Default::default());
         let mut current_name = String::new();
 
         for line in text.lines() {
@@ -468,17 +489,27 @@ async fn collect_adapters_macos() -> Vec<AdapterInfo> {
             } else if let Some(dev) = line.strip_prefix("Device: ") {
                 let current_device = dev.trim().to_string();
 
-                let status = if check_interface_up(&current_device).await {
-                    "Active"
-                } else {
-                    "Disconnected"
+                let status = match operational.get(&current_device) {
+                    Some(true) => "Active",
+                    Some(false) => "Disconnected",
+                    None => "Unknown",
                 };
+                let prefix = format!("{current_device}:");
+                let has_ip = ifconfig
+                    .lines()
+                    .skip_while(|line| !line.starts_with(&prefix))
+                    .skip(1)
+                    .take_while(|line| line.starts_with(char::is_whitespace))
+                    .any(|line| {
+                        line.trim_start().starts_with("inet ")
+                            || line.trim_start().starts_with("inet6 ")
+                    });
 
                 adapters.push(AdapterInfo {
                     name: current_name.clone(),
                     adapter_type: detect_macos_type(&current_name),
                     status: status.to_string(),
-                    has_ip: status == "Active",
+                    has_ip,
                     description: None,
                     mac_address: None,
                     link_speed_mbps: None,
@@ -515,76 +546,47 @@ fn detect_macos_type(name: &str) -> String {
     }
 }
 
-#[cfg(target_os = "macos")]
-async fn check_interface_up(device: &str) -> bool {
-    let mut cmd = crate::platform::system_command("ifconfig");
-    cmd.arg(device);
-    if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
-        let text = String::from_utf8_lossy(&output.stdout);
-        text.contains("status: active") || text.contains("inet ")
-    } else {
-        false
-    }
-}
-
 #[cfg(target_os = "linux")]
-async fn collect_adapters_linux() -> Vec<AdapterInfo> {
-    let mut adapters = Vec::new();
+async fn collect_adapters_linux(interfaces: &[default_net::Interface]) -> Vec<AdapterInfo> {
+    let mut adapters = Vec::with_capacity(interfaces.len());
+    for iface in interfaces.iter().filter(|iface| !iface.is_loopback()) {
+        let name = iface.name.as_str();
+        let is_up = iface.is_up() && iface.flags & libc::IFF_RUNNING as u32 != 0;
+        let iface_type = if name.starts_with("wl") {
+            "Wi-Fi"
+        } else if name.starts_with("en") || name.starts_with("eth") {
+            "Ethernet"
+        } else if name.starts_with("tun") || name.starts_with("wg") {
+            "VPN/Tunnel"
+        } else if name.starts_with("docker") || name.starts_with("veth") || name.starts_with("br-")
+        {
+            "Virtual"
+        } else {
+            "Other"
+        };
 
-    let mut cmd = crate::platform::system_command("ip");
-    cmd.args(["-o", "link", "show"]);
-    if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
-        let text = String::from_utf8_lossy(&output.stdout);
-        for line in text.lines() {
-            let parts: Vec<&str> = line.split_whitespace().collect();
-            if parts.len() < 3 {
-                continue;
-            }
+        let driver = get_linux_driver(name).await;
 
-            let name = parts[1].trim_end_matches(':');
-            if name == "lo" {
-                continue;
-            }
-
-            let is_up = line.contains("state UP") || line.contains(",UP");
-            let iface_type = if name.starts_with("wl") {
-                "Wi-Fi"
-            } else if name.starts_with("en") || name.starts_with("eth") {
-                "Ethernet"
-            } else if name.starts_with("tun") || name.starts_with("wg") {
-                "VPN/Tunnel"
-            } else if name.starts_with("docker")
-                || name.starts_with("veth")
-                || name.starts_with("br-")
-            {
-                "Virtual"
-            } else {
-                "Other"
-            };
-
-            let driver = get_linux_driver(name).await;
-
-            adapters.push(AdapterInfo {
-                name: name.to_string(),
-                adapter_type: iface_type.to_string(),
-                status: if is_up { "Active" } else { "Disconnected" }.to_string(),
-                has_ip: is_up,
-                description: None,
-                mac_address: None,
-                link_speed_mbps: None,
-                rx_link_speed_mbps: None,
-                dns_servers: None,
-                gateways: None,
-                media_connect_state: None,
-                physical_medium: None,
-                mtu: None,
-                ipv4_metric: None,
-                driver_name: driver,
-                driver_version: None,
-                driver_date: None,
-                problem_code: None,
-            });
-        }
+        adapters.push(AdapterInfo {
+            name: name.to_string(),
+            adapter_type: iface_type.to_string(),
+            status: if is_up { "Active" } else { "Disconnected" }.to_string(),
+            has_ip: !iface.ipv4.is_empty() || !iface.ipv6.is_empty(),
+            description: None,
+            mac_address: None,
+            link_speed_mbps: None,
+            rx_link_speed_mbps: None,
+            dns_servers: None,
+            gateways: None,
+            media_connect_state: None,
+            physical_medium: None,
+            mtu: None,
+            ipv4_metric: None,
+            driver_name: driver,
+            driver_version: None,
+            driver_date: None,
+            problem_code: None,
+        });
     }
 
     adapters

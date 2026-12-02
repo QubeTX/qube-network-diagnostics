@@ -9,7 +9,7 @@ Cross-platform network diagnostic tool for Windows, macOS, and Linux. Includes *
 
 - **Two operating modes**: User mode (clean summary) and Technician mode (deep diagnostics)
 - **8 core diagnostics**: adapters, interfaces, gateway, DNS, public IP, latency, speed test, port connectivity
-- **25 deep diagnostics** (technician mode): ARP (+ gateway health), routing, connections, listening ports, DHCP, protocol stats, adapter hardware, proxy (+ PAC/WPAD), VPN, firewall, DNS cache, IPv6 (+ real v6 fetch), MTU (+ path-MTU probe), connection states, real bufferbloat (loaded latency during saturation), reverse DNS, TLS inspection, traffic counters, route path (traceroute analysis), sustained packet loss, NAT/CGNAT analysis, Wi-Fi link quality, DNS resolver benchmark (+ hijack/DNSSEC checks), captive portal detection, clock sync (NTP)
+- **25 deep diagnostics** (technician mode): ARP (+ gateway health), routing, connections, listening ports, DHCP, protocol stats, adapter hardware, proxy (+ PAC/WPAD), VPN, firewall, DNS cache, IPv6 (+ real v6 fetch), MTU (+ path-MTU probe), connection states, bufferbloat (latency during observed upload and download traffic), reverse DNS, TLS inspection, traffic counters, route path (traceroute analysis), sustained packet loss, NAT/CGNAT analysis, Wi-Fi link quality, DNS resolver benchmark (+ hijack/DNSSEC checks), captive portal detection, clock sync (NTP)
 - **Diagnostic-driven `nd300 fix`** — runs the diagnostics, identifies which checks failed, and applies only the recovery actions that target those specific failures. Clean and latency-only networks are advisory/no-op, DNS repair is staged from safest to most invasive, and medium/high-risk steps require confirmation. Re-tests after each step and repeats until everything passes or no further actions remain.
 - **Common SpeedQX engine** — ND300 and standalone `speedqx` default to the same bounded Quick profile, with Cloudflare and consenting M-Lab MSAK primary measurements, separately labeled single-stream NDT7, and optional Deep supplementary measurements.
 - **Channel-preserving self-update** — `nd300 update` / `speedqx update` proves how the running copy was installed and updates through that same channel: Cargo stays Cargo, a managed macOS/Linux archive stays a managed archive, a macOS PKG downloads and opens its exact signed PKG, and each Windows MSI/EXE edition downloads its exact matching installer. Unknown, conflicted, local-build, and package-manager ownership is refused instead of guessed. Downloads are pinned to one exact release and verified before the two-binary transaction; a failure retains the old install and points to an exact matching artifact plus the versionless install page.
@@ -216,6 +216,16 @@ speedqx --json
 ```
 
 
+### Live technician workspace
+
+Run `nd300 -t` in a terminal to browse findings as checks finish. Use `nd300 -t --fast` to skip throughput and loaded-latency traffic. Up/Down or j/k selects a section, Enter opens its readings, Esc goes back, / searches, and ? lists the keys. After collection, p prints the report to scrollback and q closes it with the diagnostic exit code. Quitting a scan in progress interrupts it.
+
+The workspace follows the terminal size. Narrow panes show the index or a full-width reading. Wider terminals show both, with a third evidence pane on large displays. Long values wrap. `nd300 -t --plain` prints the text report directly. Piping output also prints text. `nd300 -t --json` writes JSON for automation.
+
+Open `nd300 config` or `nd300 --config` to set the technician display, characters, color and speed-test preference for your interactive scans. `--tui` with `-t` opens the workspace for one run and `--speed` includes the speed test. Scripts and recovery commands use their command-line settings. M-Lab publication still requires explicit consent.
+
+An unavailable ping tool or an incomplete probe is labeled in the readings. A bufferbloat grade needs observed traffic and latency in both load directions. A deadline preserves completed sections and lists unfinished checks. Changes to the observed network path interrupt measurements that span the change.
+
 ## Example Output
 
 ```
@@ -235,11 +245,16 @@ speedqx --json
 ╚══════════════════╧════════╧═════════════════════════════════╝
 ```
 
+For Windows MSI updates, ND-300 reports elapsed time while Windows Installer runs and records action timings in a private local log. After a successful installation, it verifies the versions of both installed commands.
+
 ## Command Line Options
 
 | Flag | Description |
 |------|-------------|
 | `-t, --tech` | Technician mode — show full technical report with deep diagnostics |
+| `--plain` | Print technician results to scrollback |
+| `-t --tui` | Open the live technician view for this run |
+| `--speed` | Include the speed test when interactive settings normally skip it |
 | `-T, --title <TITLE>` | Custom title for the report header |
 | `--json` | Output results as JSON |
 | `--ascii` | Use ASCII characters instead of Unicode box-drawing |
@@ -263,6 +278,7 @@ speedqx --json
 
 | Subcommand | Equivalent flag | Description |
 |------------|-----------------|-------------|
+| `nd300 config` | `nd300 --config` | Edit this account's interactive report preferences |
 | `nd300 dns` | `nd300 -d` / `nd300 --dns` | Change DNS servers and verify connectivity (semi-exit-early: exits on failure, continues to diagnostics on success) |
 | `nd300 fix [-y]` | `nd300 -f` / `nd300 --fix` | Diagnostic-driven triage and recovery loop |
 | `nd300 update` | `nd300 --update` | Self-update to the latest release |

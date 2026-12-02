@@ -14,6 +14,11 @@
 
 ## Active
 
+- [ ] **Live ND-300 technician reports and reliable readings** - responsive reports, partial evidence, configuration and paired installer verification (owner codex) #liveui
+  - [ ] Preserve and qualify live readings and partial results
+  - [ ] Verify keyboard navigation, terminal sizing and saved settings
+  - [ ] Qualify installer timings and paired verification
+
 - [ ] **Compare live SpeedQX with Ookla and assess measurement accuracy** - alternating browser trials, inspect both measurement contracts, retain limits and correct demonstrated flaws (owner codex) #sqcmp
   - [ ] Record predeclared alternating live comparisons on the same connection
   - [x] Evaluate primary-source methods and SpeedQX implementation against an explicit measurement target

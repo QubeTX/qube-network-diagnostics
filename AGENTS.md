@@ -96,6 +96,8 @@ Diagnostic counts: README/CHANGELOG cite the canonical totals (**8 core**, **25 
 
 `Nd300Cli` defines a `command: Option<Nd300Command>` field alongside the legacy boolean flags. If a subcommand is given, it takes precedence; otherwise the flag-form dispatch runs. Both forms produce identical behavior. Output flags (`--json`, `--ascii`, `--no-color`, `--verbose`), fix confirmation (`--yes`), and speed controls (`--fast`, `--speed-duration`) are marked `global = true` so they work in both positions.
 
+Technician reports use the live Ratatui workspace on interactive terminals. The bounded runner records each completed section before notifying the display. Deadline and path-change metadata belongs to the same final result used by text and JSON. Keep `--plain`, pipes, interactive preferences, explicit speed consent and existing repair confirmation contracts intact. Test terminal resize, partial results and cleanup alongside platform measurements.
+
 ### Module Layout
 
 - **`src/cli.rs`** — Shared clap derive definitions (`Nd300Cli`, `SpeedQXCli`) used by both binaries and by `build.rs` for man page generation.

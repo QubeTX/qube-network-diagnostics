@@ -6,13 +6,15 @@ use super::DiagnosticResult;
 #[derive(Debug, Clone, Serialize)]
 pub struct GatewayInfo {
     pub ip: String,
-    pub reachable: bool,
+    pub reachable: Option<bool>,
     pub latency_ms: Option<f64>,
     pub interface: Option<String>,
-    /// Probes sent across both bursts (additive field, v3.4.0+).
-    pub packets_sent: u32,
-    /// Replies received across both bursts (additive field, v3.4.0+).
-    pub packets_received: u32,
+    pub packets_requested: u32,
+    /// Counts reported by the ping summary, if it could be read.
+    pub packets_sent: Option<u32>,
+    pub packets_received: Option<u32>,
+    pub echo_replies_observed: u32,
+    pub probe_evidence: ping::PingEvidence,
 }
 
 /// First burst size. If the whole first burst is lost, a second burst of the
@@ -23,7 +25,12 @@ const BURST: u32 = 3;
 const SECOND_BURST_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
 pub async fn check() -> (DiagnosticResult, Option<GatewayInfo>) {
-    let gateway_ip = match get_default_gateway().await {
+    check_at(get_default_gateway().await).await
+}
+
+/// Probe the gateway from the runner's network snapshot.
+pub async fn check_at(gateway: Option<String>) -> (DiagnosticResult, Option<GatewayInfo>) {
+    let gateway_ip = match gateway {
         Some(ip) => ip,
         None => {
             return (
@@ -37,11 +44,14 @@ pub async fn check() -> (DiagnosticResult, Option<GatewayInfo>) {
 
     let info = GatewayInfo {
         ip: gateway_ip.clone(),
-        reachable: stats.received() > 0,
+        reachable: stats.reachable(),
         latency_ms: stats.avg_ms(),
         interface: None,
+        packets_requested: stats.requested,
         packets_sent: stats.sent,
-        packets_received: stats.received(),
+        packets_received: stats.replies,
+        echo_replies_observed: stats.received(),
+        probe_evidence: stats.evidence,
     };
 
     let result = gateway_verdict(&gateway_ip, &stats);
@@ -55,6 +65,9 @@ pub async fn check() -> (DiagnosticResult, Option<GatewayInfo>) {
 /// - some probes replied → Warn with the loss percentage
 /// - zero replies (across both bursts) → Fail
 fn gateway_verdict(ip: &str, stats: &PingStats) -> DiagnosticResult {
+    if stats.evidence != ping::PingEvidence::Complete {
+        return DiagnosticResult::skip("Gateway", stats.evidence.description());
+    }
     let received = stats.received();
     if received == 0 {
         return DiagnosticResult::fail("Gateway", format!("Gateway {} unreachable", ip));
@@ -65,14 +78,10 @@ fn gateway_verdict(ip: &str, stats: &PingStats) -> DiagnosticResult {
         .map(|l| format!("{:.0}ms", l))
         .unwrap_or_else(|| "N/A".to_string());
 
-    if received == stats.sent {
+    if Some(received) == stats.sent {
         DiagnosticResult::ok("Gateway", format!("Reachable ({})", lat_str))
     } else {
-        let loss = if stats.sent == 0 {
-            0.0
-        } else {
-            (stats.sent - received) as f64 / stats.sent as f64 * 100.0
-        };
+        let loss = stats.packet_loss_pct.unwrap_or_default();
         DiagnosticResult::warn(
             "Gateway",
             format!("Reachable with {:.0}% packet loss ({} avg)", loss, lat_str),
@@ -83,21 +92,15 @@ fn gateway_verdict(ip: &str, stats: &PingStats) -> DiagnosticResult {
 /// Burst of [`BURST`] pings; if every probe is lost, pause briefly and try a
 /// second burst, merging the stats (so `sent` reflects both bursts).
 async fn ping_gateway(host: &str) -> PingStats {
-    let first = match ping::run_ping(host, BURST).await {
-        Some(stdout) => ping::parse_ping(&stdout, BURST),
-        None => PingStats::all_lost(BURST),
-    };
+    let first = ping::run_ping(host, BURST).await;
 
-    if first.received() > 0 {
+    if first.received() > 0 || first.evidence != ping::PingEvidence::Complete {
         return first;
     }
 
     tokio::time::sleep(SECOND_BURST_DELAY).await;
 
-    let second = match ping::run_ping(host, BURST).await {
-        Some(stdout) => ping::parse_ping(&stdout, BURST),
-        None => PingStats::all_lost(BURST),
-    };
+    let second = ping::run_ping(host, BURST).await;
 
     first.merged_with(second)
 }
@@ -122,13 +125,16 @@ mod tests {
 
     fn stats(sent: u32, times: &[f64]) -> PingStats {
         PingStats {
-            sent,
+            requested: sent,
+            sent: Some(sent),
+            replies: Some(times.len() as u32),
+            evidence: ping::PingEvidence::Complete,
             times_ms: times.to_vec(),
-            packet_loss_pct: if sent == 0 {
+            packet_loss_pct: Some(if sent == 0 {
                 0.0
             } else {
                 (sent as usize - times.len()) as f64 / sent as f64 * 100.0
-            },
+            }),
         }
     }
 
@@ -169,5 +175,19 @@ mod tests {
             "summary: {}",
             result.summary
         );
+    }
+
+    #[test]
+    fn unavailable_probe_cannot_activate_gateway_repair() {
+        for evidence in [
+            ping::PingEvidence::ToolUnavailable,
+            ping::PingEvidence::TimedOut,
+            ping::PingEvidence::Incomplete,
+            ping::PingEvidence::Unparseable,
+            ping::PingEvidence::ExecutionFailed,
+        ] {
+            let result = gateway_verdict("192.0.2.1", &PingStats::unavailable(3, evidence));
+            assert_eq!(result.status, super::super::DiagnosticStatus::Skip);
+        }
     }
 }

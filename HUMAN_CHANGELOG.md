@@ -6,6 +6,14 @@ For the technical version with versions, file paths, and PR links, see [CHANGELO
 
 ---
 
+
+## Upcoming
+
+- Browse technician readings while checks run. The report fits the terminal and keeps completed findings if time runs out.
+- Choose how your interactive reports look and whether to include a speed test.
+- See when a probe was unavailable or a connection changed. Connection quality grades now require load measurements in both directions.
+- Follow Windows update progress and verify that both installed commands are ready.
+
 ## November 11, 2026 — Reduce repeated release work
 
 **Behind the scenes**

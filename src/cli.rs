@@ -15,7 +15,9 @@ use crate::speedtest::TestDuration;
         multi-stage network repair, and DNS configuration management.",
     after_long_help = "EXAMPLES:\n\
         \x20 nd300              Run standard diagnostics\n\
-        \x20 nd300 -t           Technician mode (deep diagnostics)\n\
+        \x20 nd300 -t           Open live technician diagnostics\n\
+        \x20 nd300 -t --plain   Print the full technician report\n\
+        \x20 nd300 config       Set account preferences\n\
         \x20 nd300 dns          Change DNS servers and verify connectivity\n\
         \x20 nd300 -d           Same as 'nd300 dns' (legacy flag form)\n\
         \x20 nd300 fix          Diagnostic-driven triage and recovery loop\n\
@@ -46,6 +48,18 @@ pub struct Nd300Cli {
         global = true
     )]
     pub tech: bool,
+
+    /// Print the technician report in the terminal scrollback
+    #[arg(long, help_heading = "Output", conflicts_with = "tui")]
+    pub plain: bool,
+
+    /// Use the live technician display even when settings prefer plain output
+    #[arg(long, help_heading = "Output", requires = "tech")]
+    pub tui: bool,
+
+    /// Include the speed test even when interactive settings skip it
+    #[arg(long, help_heading = "Speed Test", conflicts_with = "fast")]
+    pub speed: bool,
 
     /// Custom title for the report header
     #[arg(short = 'T', long, help_heading = "Modes", global = true)]
@@ -121,6 +135,10 @@ pub struct Nd300Cli {
 /// going forward; the flag form is kept so existing scripts continue to work.
 #[derive(Subcommand, Debug, Clone)]
 pub enum Nd300Command {
+    /// Configure the current account's interactive ND-300 reports
+    #[command(long_flag = "config")]
+    Config,
+
     /// Diagnostic-driven triage loop: tests → identifies failures → applies
     /// targeted fixes → re-tests → repeats. Bounded by iteration count, wall
     /// clock, and per-action attempt caps. Works for technical and non-technical

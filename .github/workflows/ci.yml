@@ -210,6 +210,23 @@ jobs:
           "./target/release/speedqx${EXT}" --version
           "./target/release/nd300${EXT}" --help > /dev/null
           "./target/release/speedqx${EXT}" --help > /dev/null
+      - name: Exercise live technician keyboard and resize on a native terminal
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then
+            python -m venv "$RUNNER_TEMP/nd300-pty"
+            py="$RUNNER_TEMP/nd300-pty/Scripts/python.exe"
+            "$py" -m pip install --disable-pip-version-check pyte==0.8.2 pywinpty==3.1.2
+            "$py" scripts/test-technician-terminal.py "$GITHUB_WORKSPACE/target/release/nd300.exe"
+          else
+            python3 -m venv "$RUNNER_TEMP/nd300-pty"
+            py="$RUNNER_TEMP/nd300-pty/bin/python"
+            "$py" -m pip install --disable-pip-version-check pyte==0.8.2
+            "$py" scripts/test-technician-terminal.py ./target/release/nd300
+          fi
+      - name: Exercise an SSH technician session on loopback
+        if: runner.os == 'Linux'
+        run: ND300_PTY_PYTHON="$RUNNER_TEMP/nd300-pty/bin/python" bash scripts/test-technician-ssh.sh ./target/release/nd300
       - name: Read-only macOS diagnostic JSON smoke
         if: runner.os == 'macOS'
         shell: bash

@@ -5,32 +5,76 @@
 //! module is the single home: build args per platform, run with a budget
 //! sized to the probe count, and parse replies into [`PingStats`].
 
+use serde::Serialize;
+
 use super::util;
+
+/// Whether packet accounting is trustworthy. An unavailable utility is not a
+/// failed network probe; only a complete, parsed burst supports a loss verdict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PingEvidence {
+    Complete,
+    Incomplete,
+    TimedOut,
+    ToolUnavailable,
+    Unparseable,
+    ExecutionFailed,
+}
+
+impl PingEvidence {
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Complete => "Complete probe",
+            Self::Incomplete => "Incomplete probe; loss unavailable",
+            Self::TimedOut => "Probe timed out; loss unavailable",
+            Self::ToolUnavailable => "Ping utility unavailable",
+            Self::Unparseable => "Ping output unrecognized; loss unavailable",
+            Self::ExecutionFailed => "Ping could not run; loss unavailable",
+        }
+    }
+}
 
 /// Parsed result of one ping burst.
 #[derive(Debug, Clone)]
 pub struct PingStats {
-    /// Probes sent (the `-n`/`-c` count requested).
-    pub sent: u32,
+    pub requested: u32,
+    /// Actual packet counts reported by the utility, never the requested count.
+    pub sent: Option<u32>,
+    pub replies: Option<u32>,
+    pub evidence: PingEvidence,
     /// Round-trip times of the replies that came back, in milliseconds.
     pub times_ms: Vec<f64>,
-    /// Packet loss percentage — parsed from the summary line when present,
-    /// otherwise computed from `sent` vs replies.
-    pub packet_loss_pct: f64,
+    /// Loss derived only from complete, consistent transmitted/reply accounting.
+    pub packet_loss_pct: Option<f64>,
 }
 
 impl PingStats {
-    /// An all-lost burst (used when the subprocess fails or times out).
-    pub fn all_lost(sent: u32) -> Self {
+    pub fn unavailable(requested: u32, evidence: PingEvidence) -> Self {
         Self {
-            sent,
+            requested,
+            sent: None,
+            replies: None,
+            evidence,
             times_ms: Vec::new(),
-            packet_loss_pct: 100.0,
+            packet_loss_pct: None,
         }
     }
 
     pub fn received(&self) -> u32 {
         self.times_ms.len() as u32
+    }
+
+    /// Positive replies remain useful even in a partial run; absence of replies
+    /// proves failed reachability only when the entire burst is accounted for.
+    pub fn reachable(&self) -> Option<bool> {
+        if self.received() > 0 {
+            Some(true)
+        } else if self.evidence == PingEvidence::Complete {
+            Some(false)
+        } else {
+            None
+        }
     }
 
     pub fn avg_ms(&self) -> Option<f64> {
@@ -68,12 +112,23 @@ impl PingStats {
     /// after a fully-lost first burst). Loss is recomputed from the combined
     /// counts.
     pub fn merged_with(mut self, other: PingStats) -> PingStats {
-        self.sent += other.sent;
+        self.requested += other.requested;
+        // In incomplete results these are the counts actually accounted for,
+        // rather than invented counts for the unavailable burst.
+        self.sent = sum_known_counts(self.sent, other.sent);
+        self.replies = sum_known_counts(self.replies, other.replies);
         self.times_ms.extend(other.times_ms);
-        self.packet_loss_pct = if self.sent == 0 {
-            0.0
+        self.evidence = if self.evidence == PingEvidence::Complete
+            && other.evidence == PingEvidence::Complete
+        {
+            PingEvidence::Complete
         } else {
-            (self.sent.saturating_sub(self.received())) as f64 / self.sent as f64 * 100.0
+            PingEvidence::Incomplete
+        };
+        self.packet_loss_pct = if self.evidence == PingEvidence::Complete {
+            loss_from_counts(self.sent, self.replies)
+        } else {
+            None
         };
         self
     }
@@ -118,50 +173,112 @@ pub fn ping_args(host: &str, count: u32) -> Vec<String> {
 
 /// Run a ping burst of `count` probes against `host`.
 ///
-/// Returns the stdout transcript when the process finished and reported
-/// success (at least one reply on every supported platform), `None` on a
-/// spawn failure, timeout, or zero replies. The budget scales with the count
-/// via [`util::ping_budget`] so long bursts aren't truncated by a fixed cap.
-pub async fn run_ping(host: &str, count: u32) -> Option<String> {
+/// Nonzero exits with a valid zero-reply summary remain real measurements.
+/// Process errors and deadlines retain their own evidence and never become loss.
+pub async fn run_ping(host: &str, count: u32) -> PingStats {
     let mut cmd = crate::platform::system_command("ping");
     cmd.args(ping_args(host, count));
-    let output = util::run_with_timeout(cmd, util::ping_budget(count)).await?;
-    if output.status.success() {
-        Some(String::from_utf8_lossy(&output.stdout).into_owned())
-    } else {
-        None
+    run_command(cmd, count, util::ping_budget(count)).await
+}
+
+async fn run_command(
+    mut cmd: tokio::process::Command,
+    count: u32,
+    budget: std::time::Duration,
+) -> PingStats {
+    use tokio::io::AsyncReadExt;
+
+    // Cancellation also drops this future, killing its owned child.
+    cmd.kill_on_drop(true);
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::null());
+    let mut child = match cmd.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            return PingStats::unavailable(
+                count,
+                if error.kind() == std::io::ErrorKind::NotFound {
+                    PingEvidence::ToolUnavailable
+                } else {
+                    PingEvidence::ExecutionFailed
+                },
+            );
+        }
+    };
+    let Some(mut stdout) = child.stdout.take() else {
+        let _ = child.kill().await;
+        let _ = child.wait().await;
+        return PingStats::unavailable(count, PingEvidence::ExecutionFailed);
+    };
+    let mut output = Vec::new();
+    let completed = tokio::time::timeout(budget, async {
+        tokio::join!(child.wait(), stdout.read_to_end(&mut output))
+    })
+    .await;
+    match completed {
+        Ok((Ok(status), Ok(_))) => {
+            let mut stats = parse_ping(&String::from_utf8_lossy(&output), count);
+            if !status.success() && stats.evidence == PingEvidence::Unparseable {
+                stats.evidence = PingEvidence::ExecutionFailed;
+            }
+            stats
+        }
+        outcome => {
+            // Retain any real replies/accounting read before the deadline,
+            // but never derive a completed loss rate from an unfinished run.
+            let _ = child.kill().await;
+            let _ = child.wait().await;
+            let mut stats = parse_ping(&String::from_utf8_lossy(&output), count);
+            stats.evidence = if outcome.is_err() {
+                PingEvidence::TimedOut
+            } else {
+                PingEvidence::ExecutionFailed
+            };
+            stats.packet_loss_pct = None;
+            stats
+        }
     }
 }
 
 /// Parse a ping transcript into [`PingStats`].
 ///
-/// Reply times come from `time=`/`time<` markers (Windows/Linux/macOS); the
-/// loss percentage comes from the summary line (`25% loss`, `Lost = 1 (25%
-/// loss)`, `25% packet loss`), falling back to a count-based computation when
-/// no summary parsed.
-pub fn parse_ping(stdout: &str, sent: u32) -> PingStats {
+/// Reply times come from `time=`/`time<` markers (Windows/Linux/macOS).
+/// Loss requires a complete summary whose actual reply count matches parsed
+/// echo responses; requested probe counts never substitute for transmitted ones.
+pub fn parse_ping(stdout: &str, requested: u32) -> PingStats {
     let mut times: Vec<f64> = Vec::new();
-    let mut summary_loss: Option<f64> = None;
+    let mut counts = None;
 
     for line in stdout.lines() {
         if let Some(time) = extract_time(line) {
             times.push(time);
         }
-        if (line.contains("loss") || line.contains("Lost")) && summary_loss.is_none() {
-            summary_loss = extract_loss_pct(line);
-        }
+        counts = counts.or_else(|| extract_counts(line));
     }
-
-    let packet_loss_pct = summary_loss.unwrap_or_else(|| {
-        if sent == 0 {
-            0.0
-        } else {
-            (sent.saturating_sub(times.len() as u32)) as f64 / sent as f64 * 100.0
+    let (sent, replies) = counts.map_or((None, None), |(s, r)| (Some(s), Some(r)));
+    let evidence = match counts {
+        Some((s, r)) if s > 0 && r <= s && r as usize == times.len() => {
+            if s == requested {
+                PingEvidence::Complete
+            } else {
+                PingEvidence::Incomplete
+            }
         }
-    });
+        Some(_) => PingEvidence::Unparseable,
+        None if !times.is_empty() => PingEvidence::Incomplete,
+        None => PingEvidence::Unparseable,
+    };
+    let packet_loss_pct = if evidence == PingEvidence::Complete {
+        loss_from_counts(sent, replies)
+    } else {
+        None
+    };
 
     PingStats {
         sent,
+        requested,
+        replies,
+        evidence,
         times_ms: times,
         packet_loss_pct,
     }
@@ -188,22 +305,36 @@ fn extract_time(line: &str) -> Option<f64> {
     None
 }
 
-fn extract_loss_pct(line: &str) -> Option<f64> {
-    // "0% loss" or "(0% loss)" or "0% packet loss"
-    if let Some(pos) = line.find('%') {
-        // Walk backwards to find the number
-        let before = &line[..pos];
-        let num_str: String = before
-            .chars()
-            .rev()
-            .take_while(|c| c.is_ascii_digit() || *c == '.')
-            .collect::<String>()
-            .chars()
-            .rev()
-            .collect();
-        return num_str.parse().ok();
+fn loss_from_counts(sent: Option<u32>, replies: Option<u32>) -> Option<f64> {
+    let (sent, replies) = sent.zip(replies)?;
+    (sent > 0 && replies <= sent).then(|| (sent - replies) as f64 / sent as f64 * 100.0)
+}
+
+fn sum_known_counts(first: Option<u32>, second: Option<u32>) -> Option<u32> {
+    match (first, second) {
+        (Some(a), Some(b)) => Some(a + b),
+        (Some(value), None) | (None, Some(value)) => Some(value),
+        _ => None,
     }
-    None
+}
+
+fn extract_counts(line: &str) -> Option<(u32, u32)> {
+    if let Some(after) = line.split_once("Sent = ").map(|(_, s)| s) {
+        let sent = after.split(',').next()?.trim().parse().ok()?;
+        let received = after
+            .split_once("Received = ")?
+            .1
+            .split(',')
+            .next()?
+            .trim()
+            .parse()
+            .ok()?;
+        return Some((sent, received));
+    }
+    let (sent, after) = line.split_once(" packets transmitted,")?;
+    let sent = sent.trim().parse().ok()?;
+    let received = after.split_whitespace().next()?.parse().ok()?;
+    Some((sent, received))
 }
 
 #[cfg(test)]
@@ -272,7 +403,9 @@ round-trip min/avg/max/stddev = 11.872/12.108/12.345/0.236 ms";
     fn parses_windows_transcript() {
         let stats = parse_ping(WINDOWS_TRANSCRIPT, 4);
         assert_eq!(stats.received(), 3);
-        assert_eq!(stats.packet_loss_pct, 25.0);
+        assert_eq!(stats.packet_loss_pct, Some(25.0));
+        assert_eq!(stats.sent, Some(4));
+        assert_eq!(stats.evidence, PingEvidence::Complete);
         assert_eq!(stats.min_ms(), Some(11.0));
         assert_eq!(stats.max_ms(), Some(14.0));
     }
@@ -281,7 +414,7 @@ round-trip min/avg/max/stddev = 11.872/12.108/12.345/0.236 ms";
     fn parses_linux_transcript() {
         let stats = parse_ping(LINUX_TRANSCRIPT, 4);
         assert_eq!(stats.received(), 3);
-        assert_eq!(stats.packet_loss_pct, 25.0);
+        assert_eq!(stats.packet_loss_pct, Some(25.0));
         assert!((stats.avg_ms().unwrap() - 12.4).abs() < 0.01);
     }
 
@@ -289,17 +422,18 @@ round-trip min/avg/max/stddev = 11.872/12.108/12.345/0.236 ms";
     fn parses_macos_transcript() {
         let stats = parse_ping(MACOS_TRANSCRIPT, 2);
         assert_eq!(stats.received(), 2);
-        assert_eq!(stats.packet_loss_pct, 0.0);
+        assert_eq!(stats.packet_loss_pct, Some(0.0));
         assert!(stats.jitter_ms().unwrap() > 0.0);
     }
 
     #[test]
-    fn zero_reply_transcript_is_all_lost() {
+    fn timeout_messages_without_accounting_do_not_fabricate_loss() {
         let stats = parse_ping("Request timed out.\nRequest timed out.", 2);
         assert_eq!(stats.received(), 0);
         assert!(stats.avg_ms().is_none());
-        // No summary line parsed -> computed from counts.
-        assert_eq!(stats.packet_loss_pct, 100.0);
+        assert_eq!(stats.packet_loss_pct, None);
+        assert_eq!(stats.sent, None);
+        assert_eq!(stats.evidence, PingEvidence::Unparseable);
     }
 
     #[test]
@@ -311,11 +445,106 @@ round-trip min/avg/max/stddev = 11.872/12.108/12.345/0.236 ms";
 
     #[test]
     fn merged_bursts_recompute_loss() {
-        let first = PingStats::all_lost(3);
-        let second = parse_ping("64 bytes from 1.1.1.1: icmp_seq=1 ttl=58 time=10.0 ms", 3);
+        let first = parse_ping("3 packets transmitted, 0 received, 100% packet loss", 3);
+        let second = parse_ping("64 bytes from 1.1.1.1: icmp_seq=1 ttl=58 time=10.0 ms\n3 packets transmitted, 1 received, 66.7% packet loss", 3);
         let merged = first.merged_with(second);
-        assert_eq!(merged.sent, 6);
+        assert_eq!(merged.sent, Some(6));
         assert_eq!(merged.received(), 1);
-        assert!((merged.packet_loss_pct - 83.333).abs() < 0.01);
+        assert!((merged.packet_loss_pct.unwrap() - 83.333).abs() < 0.01);
+    }
+
+    #[test]
+    fn complete_zero_reply_summary_is_real_loss() {
+        let stats = parse_ping(
+            "4 packets transmitted, 0 packets received, 100.0% packet loss",
+            4,
+        );
+        assert_eq!(stats.evidence, PingEvidence::Complete);
+        assert_eq!(stats.sent, Some(4));
+        assert_eq!(stats.replies, Some(0));
+        assert_eq!(stats.packet_loss_pct, Some(100.0));
+    }
+
+    #[test]
+    fn interrupted_summary_retains_actual_counts_without_loss_verdict() {
+        let stats = parse_ping("2 packets transmitted, 0 received, 100% packet loss", 30);
+        assert_eq!(stats.sent, Some(2));
+        assert_eq!(stats.evidence, PingEvidence::Incomplete);
+        assert_eq!(stats.packet_loss_pct, None);
+    }
+
+    #[test]
+    fn icmp_error_received_counter_does_not_become_echo_success() {
+        let stats = parse_ping("Reply from 192.0.2.1: Destination host unreachable.\nPackets: Sent = 4, Received = 4, Lost = 0 (0% loss)", 4);
+        assert_eq!(stats.evidence, PingEvidence::Unparseable);
+        assert_eq!(stats.received(), 0);
+        assert_eq!(stats.packet_loss_pct, None);
+    }
+
+    #[test]
+    fn unknown_burst_cannot_turn_confirmed_loss_into_repair_evidence() {
+        let known = parse_ping("3 packets transmitted, 0 received, 100% packet loss", 3);
+        let merged = known.merged_with(PingStats::unavailable(3, PingEvidence::TimedOut));
+        assert_eq!(merged.evidence, PingEvidence::Incomplete);
+        assert_eq!(merged.sent, Some(3));
+        assert_eq!(merged.replies, Some(0));
+        assert_eq!(merged.packet_loss_pct, None);
+    }
+
+    #[tokio::test]
+    async fn command_deadline_is_distinct_from_no_replies() {
+        #[cfg(windows)]
+        let cmd = {
+            let mut cmd = tokio::process::Command::new("ping");
+            cmd.args(["-n", "4", "127.0.0.1"]);
+            cmd
+        };
+        #[cfg(unix)]
+        let cmd = {
+            let mut cmd = tokio::process::Command::new("sleep");
+            cmd.arg("2");
+            cmd
+        };
+        let stats = run_command(cmd, 4, std::time::Duration::from_millis(20)).await;
+        assert_eq!(stats.evidence, PingEvidence::TimedOut);
+        assert_eq!(stats.packet_loss_pct, None);
+    }
+
+    #[tokio::test]
+    async fn missing_utility_is_distinct_from_real_loss() {
+        let stats = run_command(
+            tokio::process::Command::new("nd300-missing-ping-test"),
+            3,
+            std::time::Duration::from_secs(1),
+        )
+        .await;
+        assert_eq!(stats.evidence, PingEvidence::ToolUnavailable);
+        assert_eq!(stats.packet_loss_pct, None);
+        assert_eq!(stats.sent, None);
+    }
+
+    #[tokio::test]
+    async fn nonzero_exit_with_transmitted_packets_is_still_measurement() {
+        #[cfg(windows)]
+        let cmd = {
+            let mut cmd = tokio::process::Command::new("cmd");
+            cmd.args([
+                "/C",
+                "echo 3 packets transmitted, 0 received, 100% packet loss & exit /b 1",
+            ]);
+            cmd
+        };
+        #[cfg(unix)]
+        let cmd = {
+            let mut cmd = tokio::process::Command::new("sh");
+            cmd.args([
+                "-c",
+                "printf '3 packets transmitted, 0 received, 100%% packet loss\\n'; exit 1",
+            ]);
+            cmd
+        };
+        let stats = run_command(cmd, 3, std::time::Duration::from_secs(1)).await;
+        assert_eq!(stats.evidence, PingEvidence::Complete);
+        assert_eq!(stats.packet_loss_pct, Some(100.0));
     }
 }

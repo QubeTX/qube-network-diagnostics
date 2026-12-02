@@ -1578,15 +1578,14 @@ async fn verify_binary_version(
             output.status.code().unwrap_or(-1)
         ));
     }
-    let installed = parse_version_output(&output.stdout)
-        .ok_or_else(|| format!("could not parse version from {}", path.display()))?;
-    if versions_match(&installed, expected) {
-        Ok(())
-    } else {
-        Err(format!(
-            "{binary_name} reports v{installed}; expected v{expected}"
-        ))
-    }
+    super::update::validate_installed_output(
+        binary_name,
+        expected,
+        output.status.success(),
+        output.status.code(),
+        &output.stdout,
+    )
+    .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn parse_version_output(output: &[u8]) -> Option<String> {
@@ -1596,10 +1595,6 @@ fn parse_version_output(output: &[u8]) -> Option<String> {
         .map(str::trim)
         .filter(|value| !value.is_empty())
         .map(str::to_string)
-}
-
-fn versions_match(installed: &str, expected: &str) -> bool {
-    !installed.is_empty() && installed == expected
 }
 
 fn version_core(version: &str) -> &str {
@@ -2977,15 +2972,6 @@ mod tests {
         assert!(checksum_verdict(hash, hash).is_ok());
         assert!(checksum_verdict("deadbeef", hash).is_err());
         assert!(parse_sha256_sidecar(b"not-a-hash archive", "archive").is_none());
-    }
-
-    #[test]
-    fn version_matching_rejects_wrong_or_empty_versions() {
-        assert!(versions_match("3.6.0", "3.6.0"));
-        assert!(!versions_match("3.6.0+sha.abc", "3.6.0"));
-        assert!(!versions_match("3.6.0-rc.1", "3.6.0"));
-        assert!(!versions_match("3.5.2", "3.6.0"));
-        assert!(!versions_match("", "3.6.0"));
     }
 
     #[test]

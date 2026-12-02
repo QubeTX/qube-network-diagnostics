@@ -2,7 +2,6 @@ use serde::Serialize;
 use std::collections::HashMap;
 #[cfg(any(target_os = "macos", test))]
 use std::collections::HashSet;
-use sysinfo::Networks;
 
 use super::DiagnosticResult;
 
@@ -63,53 +62,49 @@ impl InterfaceAliases {
 }
 
 pub async fn check() -> (DiagnosticResult, Vec<InterfaceInfo>) {
-    // `Networks::new_with_refreshed_list` is a synchronous, blocking system
-    // enumeration — the heaviest sync call in the core diagnostics. Run it off
-    // the async runtime and return owned data. A JoinError falls back to an
-    // empty list (same as no interfaces).
-    let (raw_interfaces, default_interface, operational_states): (
-        Vec<RawInterface>,
-        InterfaceAliases,
-        HashMap<String, bool>,
-    ) = tokio::task::spawn_blocking(|| {
-        let networks = Networks::new_with_refreshed_list();
-        let interfaces = networks
-            .iter()
-            .map(|(name, data)| RawInterface {
-                name: name.clone(),
-                mac_bytes: data.mac_address().0,
-                ip_addrs: data
-                    .ip_networks()
-                    .iter()
-                    .map(|n| n.addr.to_string())
-                    .collect(),
-                rx_bytes: data.total_received(),
-                tx_bytes: data.total_transmitted(),
-            })
-            .collect();
-        let os_interfaces = default_net::get_interfaces();
-        let default_interface = default_net::get_default_interface()
-            .ok()
-            .map(InterfaceAliases::from_default_interface)
-            .unwrap_or_default();
-        let mut operational_states = HashMap::new();
-        for interface in os_interfaces {
-            // `default-net` reports native interface flags on Unix. Linux's
-            // IFF_UP is only administrative state, so require IFF_RUNNING as
-            // carrier evidence. Windows synthesizes IFF_UP from OperStatus.
-            let is_up = operational_from_flags(interface.flags, cfg!(target_os = "linux"));
-            insert_operational_alias(&mut operational_states, &interface.name, is_up);
-            if let Some(name) = interface.friendly_name {
-                insert_operational_alias(&mut operational_states, &name, is_up);
-            }
-            if let Some(description) = interface.description {
-                insert_operational_alias(&mut operational_states, &description, is_up);
-            }
+    let snapshot = super::topology::TopologySnapshot::new();
+    check_with_snapshot(snapshot.native().await).await
+}
+
+pub(super) async fn check_with_snapshot(
+    native: &super::topology::Native,
+) -> (DiagnosticResult, Vec<InterfaceInfo>) {
+    let raw_interfaces: Vec<RawInterface> = native
+        .networks
+        .iter()
+        .flat_map(|networks| networks.iter())
+        .map(|(name, data)| RawInterface {
+            name: name.clone(),
+            mac_bytes: data.mac_address().0,
+            ip_addrs: data
+                .ip_networks()
+                .iter()
+                .map(|n| n.addr.to_string())
+                .collect(),
+            rx_bytes: data.total_received(),
+            tx_bytes: data.total_transmitted(),
+        })
+        .collect();
+    let os_interfaces = &native.interfaces;
+    let default_interface = native
+        .default_interface
+        .clone()
+        .map(InterfaceAliases::from_default_interface)
+        .unwrap_or_default();
+    let mut operational_states = HashMap::new();
+    for interface in os_interfaces {
+        // `default-net` reports native interface flags on Unix. Linux's
+        // IFF_UP is only administrative state, so require IFF_RUNNING as
+        // carrier evidence. Windows synthesizes IFF_UP from OperStatus.
+        let is_up = operational_from_flags(interface.flags, cfg!(target_os = "linux"));
+        insert_operational_alias(&mut operational_states, &interface.name, is_up);
+        if let Some(name) = &interface.friendly_name {
+            insert_operational_alias(&mut operational_states, name, is_up);
         }
-        (interfaces, default_interface, operational_states)
-    })
-    .await
-    .unwrap_or_default();
+        if let Some(description) = &interface.description {
+            insert_operational_alias(&mut operational_states, description, is_up);
+        }
+    }
 
     #[cfg(target_os = "macos")]
     let macos_topology = collect_macos_topology().await;
@@ -215,7 +210,9 @@ pub async fn check() -> (DiagnosticResult, Vec<InterfaceInfo>) {
     let default_is_tunnel = default_active
         .is_some_and(|interface| interface.interface_type == "VPN/Tunnel")
         || default_interface.identifies_type("VPN/Tunnel");
-    let result = if default_is_tunnel {
+    let result = if details.is_empty() {
+        DiagnosticResult::skip("Network", "Network interface inventory unavailable")
+    } else if default_is_tunnel {
         let description = describe_tunnel_over(&underlying_types);
         DiagnosticResult::ok("Network", format!("Connected via {description}"))
     } else if active_count == 0 {
@@ -453,11 +450,11 @@ async fn collect_macos_topology() -> MacosTopology {
     let mut routes6_cmd = tokio::process::Command::new("/usr/sbin/netstat");
     routes6_cmd.args(["-rn", "-f", "inet6"]);
     let (hardware, ifconfig, nwi, routes4, routes6) = tokio::join!(
-        super::util::run_with_timeout(hardware_cmd, super::util::QUICK),
-        super::util::run_with_timeout(ifconfig_cmd, super::util::QUICK),
-        super::util::run_with_timeout(nwi_cmd, super::util::QUICK),
-        super::util::run_with_timeout(routes4_cmd, super::util::QUICK),
-        super::util::run_with_timeout(routes6_cmd, super::util::QUICK),
+        super::topology::observe(hardware_cmd, super::util::QUICK),
+        super::topology::observe(ifconfig_cmd, super::util::QUICK),
+        super::topology::observe(nwi_cmd, super::util::QUICK),
+        super::topology::observe(routes4_cmd, super::util::QUICK),
+        super::topology::observe(routes6_cmd, super::util::QUICK),
     );
 
     let mut active_interfaces = nwi
@@ -553,7 +550,7 @@ fn meaningful_macos_route(destination: &str, gateway: &str) -> bool {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn parse_macos_operational(
+pub(super) fn parse_macos_operational(
     text: &str,
     active_interfaces: &HashSet<String>,
 ) -> HashMap<String, bool> {
@@ -634,7 +631,7 @@ async fn get_wifi_summary() -> String {
     {
         let mut cmd = crate::platform::system_command("netsh");
         cmd.args(["wlan", "show", "interfaces"]);
-        match super::util::run_with_timeout(cmd, super::util::QUICK).await {
+        match super::topology::observe(cmd, super::util::QUICK).await {
             Some(output) => {
                 let text = String::from_utf8_lossy(&output.stdout);
                 let mut band = String::new();
@@ -702,13 +699,13 @@ async fn get_wifi_summary() -> String {
     {
         let mut cmd = crate::platform::system_command("iwgetid");
         cmd.args(["-r"]);
-        match super::util::run_with_timeout(cmd, super::util::QUICK).await {
+        match super::topology::observe(cmd, super::util::QUICK).await {
             Some(output) => {
                 let ssid = String::from_utf8_lossy(&output.stdout).trim().to_string();
                 // Try to get frequency
                 let mut freq_cmd = crate::platform::system_command("iwgetid");
                 freq_cmd.args(["--freq", "-r"]);
-                let band = match super::util::run_with_timeout(freq_cmd, super::util::QUICK).await {
+                let band = match super::topology::observe(freq_cmd, super::util::QUICK).await {
                     Some(freq_out) => {
                         let freq_str = String::from_utf8_lossy(&freq_out.stdout).trim().to_string();
                         if let Ok(freq) = freq_str.parse::<f64>() {

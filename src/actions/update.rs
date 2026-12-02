@@ -32,6 +32,10 @@ use std::process::{Command, Output, Stdio};
 
 use super::{fail_icon, success_icon};
 
+#[cfg(windows)]
+#[path = "update_log.rs"]
+mod update_log;
+
 /// GitHub API endpoint for the latest release.
 const RELEASES_URL: &str =
     "https://api.github.com/repos/QubeTX/qube-network-diagnostics/releases/latest";
@@ -990,12 +994,15 @@ async fn try_strategy(strategy: UpdateStrategy, latest: &str) -> Result<(), Stra
         UpdateStrategy::MacPackage => try_macos_package(latest).await,
         UpdateStrategy::InstallerPowerShell => try_installer_powershell(latest),
         UpdateStrategy::MsiGlobal => {
-            try_msi_install(&exact_release_asset_url(latest, MSI_GLOBAL_ASSET)?, latest)
+            try_msi_install(&exact_release_asset_url(latest, MSI_GLOBAL_ASSET)?, latest).await
         }
-        UpdateStrategy::MsiCorporate => try_msi_install(
-            &exact_release_asset_url(latest, MSI_CORPORATE_ASSET)?,
-            latest,
-        ),
+        UpdateStrategy::MsiCorporate => {
+            try_msi_install(
+                &exact_release_asset_url(latest, MSI_CORPORATE_ASSET)?,
+                latest,
+            )
+            .await
+        }
         UpdateStrategy::ExeGlobal => {
             try_exe_install(&exact_release_asset_url(latest, EXE_GLOBAL_ASSET)?, latest)
         }
@@ -1548,7 +1555,8 @@ fn try_installer_powershell(latest: &str) -> Result<(), StrategyError> {
             "-Command",
             &script,
         ],
-    )
+    )?;
+    verify_post_install(latest).map_err(StrategyError::Runtime)
 }
 
 #[cfg(not(windows))]
@@ -1564,8 +1572,21 @@ fn try_installer_powershell(_latest: &str) -> Result<(), StrategyError> {
 /// reboot is required to finalize a file replacement. The ND-300 MSI normally
 /// retires both running images through its transactional MoveFiles actions, but
 /// this remains a valid Windows Installer success code that needs disclosure.
-#[cfg(windows)]
+#[cfg(any(windows, test))]
 const MSI_EXIT_REBOOT_REQUIRED: i32 = 3010;
+
+#[cfg(any(windows, test))]
+fn msi_exit_problem(code: Option<i32>) -> Option<&'static str> {
+    match code {
+        Some(0) => None,
+        Some(MSI_EXIT_REBOOT_REQUIRED | 1641) => {
+            Some("reboot required; restart, then verify both full installed paths with --version")
+        }
+        Some(1602) => Some("installation cancelled"),
+        Some(_) => Some("installation failed; inspect the action log"),
+        None => Some("the installer did not return an exit code"),
+    }
+}
 
 /// Drive an async future to completion from synchronous code that is itself
 /// running inside the outer (`#[tokio::main]`) runtime.
@@ -1726,14 +1747,10 @@ fn checksum_verdict(actual: &str, expected: &str) -> Result<(), String> {
 }
 
 /// Whether the freshly-installed `--version` string matches the expected release
-/// tag. Both sides are stripped of any prerelease/build-metadata suffix before
-/// comparison, and an empty `installed` never matches (covers `--version`
-/// failing to parse). Pure + platform-independent.
-#[cfg(any(windows, test))]
+/// tag, including prerelease/build metadata. A binary from a different build
+/// must not satisfy an exact-release installation check.
 fn post_install_version_ok(installed: &str, expected: &str) -> bool {
-    let installed_stripped = strip_prerelease_metadata(installed);
-    let expected_stripped = strip_prerelease_metadata(expected);
-    !installed_stripped.is_empty() && installed_stripped == expected_stripped
+    !installed.is_empty() && installed == expected
 }
 
 /// Resolve a process image that has been retired for an in-place update back to
@@ -1762,22 +1779,45 @@ fn canonical_update_executable(exe: &Path) -> PathBuf {
 /// parsed version (the last whitespace token of `nd300 X.Y.Z` / `speedqx X.Y.Z`).
 /// `None` if the spawn fails, the process errors, or the output doesn't parse.
 #[cfg(windows)]
-fn reexec_installed_version() -> Option<String> {
-    let exe = canonical_update_executable(&std::env::current_exe().ok()?);
-    let output = Command::new(&exe).arg("--version").output().ok()?;
-    if !output.status.success() {
-        return None;
+fn verify_installed_pair(directory: &Path, expected: &str) -> Result<(), String> {
+    for binary in ["nd300", "speedqx"] {
+        let executable = directory.join(format!("{binary}.exe"));
+        let output = Command::new(&executable)
+            .arg("--version")
+            .output()
+            .map_err(|error| format!("Could not verify {}: {error}", executable.display()))?;
+        validate_installed_output(
+            binary,
+            expected,
+            output.status.success(),
+            output.status.code(),
+            &output.stdout,
+        )
+        .map_err(|error| format!("{}: {error}", executable.display()))?;
     }
-    let v = String::from_utf8_lossy(&output.stdout)
-        .split_whitespace()
-        .last()
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    if v.is_empty() {
-        None
+    Ok(())
+}
+
+pub(super) fn validate_installed_output(
+    binary: &str,
+    expected: &str,
+    success: bool,
+    code: Option<i32>,
+    stdout: &[u8],
+) -> Result<(), String> {
+    if !success {
+        return Err(format!("--version exited with status {code:?}"));
+    }
+    let output =
+        std::str::from_utf8(stdout).map_err(|_| "--version returned invalid UTF-8".to_string())?;
+    let fields: Vec<_> = output.split_whitespace().collect();
+    if fields.len() == 2 && fields[0] == binary && post_install_version_ok(fields[1], expected) {
+        Ok(())
     } else {
-        Some(v)
+        Err(format!(
+            "--version reported {:?}; expected {binary} {expected}",
+            output.trim()
+        ))
     }
 }
 
@@ -1789,15 +1829,9 @@ fn reexec_installed_version() -> Option<String> {
 /// images rather than crossing to a different installation channel.
 #[cfg(windows)]
 fn verify_cargo_post_install(expected: &str) -> Result<(), StrategyError> {
-    match reexec_installed_version() {
-        Some(installed) if post_install_version_ok(&installed, expected) => Ok(()),
-        Some(installed) => Err(StrategyError::Runtime(format!(
-            "cargo install reported success but `nd300 --version` still reports v{installed} (expected v{expected}); the Cargo update was not committed and no other installation channel was attempted."
-        ))),
-        None => Err(StrategyError::Runtime(
-            "cargo install reported success but `nd300 --version` could not be run to confirm the new version; the Cargo update was not committed and no other installation channel was attempted.".to_string(),
-        )),
-    }
+    verify_post_install(expected).map_err(|error| StrategyError::Runtime(format!(
+        "Cargo pair verification failed: {error}. The Cargo update was not committed; no other channel was attempted."
+    )))
 }
 
 /// After the installer reports success, re-exec `<current_exe> --version` and
@@ -1806,20 +1840,19 @@ fn verify_cargo_post_install(expected: &str) -> Result<(), StrategyError> {
 /// replacement, MSI re-running the same version, etc.).
 #[cfg(windows)]
 fn verify_post_install(expected: &str) -> Result<(), String> {
-    let installed = reexec_installed_version()
-        .ok_or_else(|| "Failed to run `nd300 --version` to confirm the install".to_string())?;
-    if post_install_version_ok(&installed, expected) {
-        Ok(())
-    } else {
-        Err(format!(
-            "Installer exited successfully but `nd300 --version` still reports v{} (expected v{}). The installed binary may be locked by another process — close other nd300/speedqx windows / shells and re-run, or reboot to let Windows finish a deferred file replace.",
-            installed, expected
-        ))
-    }
+    let executable = std::env::current_exe()
+        .map_err(|error| format!("Could not resolve the installed executable: {error}"))?;
+    let canonical = canonical_update_executable(&executable);
+    let directory = canonical
+        .parent()
+        .ok_or_else(|| "The installed executable has no parent directory".to_string())?;
+    verify_installed_pair(directory, expected).map_err(|error| format!(
+        "Installed pair verification failed: {error}. Opening a new terminal only refreshes PATH; it cannot repair a missing, stale, or failing binary. Re-run this same-channel installer; if Windows reports a pending replacement, reboot and verify both full installed paths."
+    ))
 }
 
 /// Download the matching MSI, verify its SHA256, re-run it via
-/// `msiexec /i /passive /norestart`, then re-exec the binary with `--version` to
+/// `msiexec /i /qb- /norestart`, then re-exec the binary with `--version` to
 /// confirm the file replacement actually took effect.
 ///
 /// WiX `MajorUpgrade` in wix/main.wxs and wix-corporate/corporate.wxs handles the
@@ -1828,10 +1861,16 @@ fn verify_post_install(expected: &str) -> Result<(), String> {
 /// before replacement. If Windows Installer still returns 3010, we surface it
 /// without claiming a fully finalized update.
 #[cfg(windows)]
-fn try_msi_install(url: &str, latest: &str) -> Result<(), StrategyError> {
-    let temp_path = std::env::temp_dir().join(format!("nd300-update-{}.msi", latest));
+async fn try_msi_install(url: &str, latest: &str) -> Result<(), StrategyError> {
+    let evidence = update_log::InstallerLog::create().map_err(|error| {
+        StrategyError::Preflight(format!(
+            "Could not create a private MSI log directory: {error}"
+        ))
+    })?;
+    let temp_path = evidence.installer_path();
+    let log_path = evidence.log_path();
 
-    let result = (|| -> Result<(), StrategyError> {
+    let result = async {
         eprintln!("  Downloading MSI installer...");
         download_to_file(url, &temp_path)
             .map_err(|e| StrategyError::Runtime(format!("Download failed: {}", e)))?;
@@ -1839,34 +1878,66 @@ fn try_msi_install(url: &str, latest: &str) -> Result<(), StrategyError> {
         verify_checksum(&temp_path, url).map_err(StrategyError::Runtime)?;
 
         eprintln!("  Launching Windows Installer...");
-        // /passive shows a progress dialog with no user interaction; /norestart
-        // suppresses any reboot prompt. For the Global perMachine MSI, msiexec
+        // Basic UI retains Cancel, unlike /passive which hides that button.
+        // /norestart suppresses any reboot. For the Global perMachine MSI, msiexec
         // triggers UAC; for the Corporate perUser MSI, it installs silently into
         // LocalAppData with no elevation prompt.
         let msiexec = super::uninstall::system_msiexec_path().map_err(StrategyError::Preflight)?;
-        let output = Command::new(&msiexec)
-            .args(["/i", &temp_path.to_string_lossy(), "/passive", "/norestart"])
-            .output()
+        let mut command = tokio::process::Command::new(&msiexec);
+        command.args(["/i", &temp_path.to_string_lossy(), "/qb-", "/norestart"])
+            .arg("/L*V!").arg(&log_path)
+            .stdout(Stdio::piped()).stderr(Stdio::piped());
+        // Preserve a registered custom location; do not silently install a
+        // second pair into the edition's default directory.
+        if let Some(owner) = std::env::current_exe().ok()
+            .and_then(|exe| registered_install_owner(&exe)) {
+            command.arg(format!("APPLICATIONFOLDER={}", owner.install_location.display()));
+        }
+        let child = command.spawn()
             .map_err(|e| StrategyError::Preflight(format!("Failed to spawn msiexec: {}", e)))?;
+        eprintln!("  Private Windows Installer action log: {}", log_path.display());
+        let started = std::time::Instant::now();
+        let wait = child.wait_with_output();
+        tokio::pin!(wait);
+        let mut heartbeat = tokio::time::interval(std::time::Duration::from_secs(5));
+        heartbeat.tick().await;
+        let mut interrupted = false;
+        let mut listen_for_cancel = true;
+        let output = loop {
+            tokio::select! {
+                output = &mut wait => break output,
+                _ = heartbeat.tick() => eprintln!(
+                    "  Windows Installer is still running ({}s elapsed).", started.elapsed().as_secs()
+                ),
+                signal = tokio::signal::ctrl_c(), if listen_for_cancel => {
+                    listen_for_cancel = false;
+                    if signal.is_ok() {
+                        interrupted = true;
+                        eprintln!("  Cancellation requested. Cancel in the Windows Installer dialog; waiting for the transaction to finish safely.");
+                    }
+                }
+            }
+        };
+        evidence.record(started.elapsed(), output.as_ref().ok().and_then(|output| output.status.code()), interrupted);
+        let output = output.map_err(|error| StrategyError::Runtime(format!(
+            "Could not observe the MSI transaction result: {error}. Inspect {} before retrying.", log_path.display()
+        )))?;
         forward_child_output(&output);
+        let exit_text = output.status.code().map_or_else(|| "unavailable".to_string(), |code| code.to_string());
+        eprintln!("  Windows Installer finished after {}s (exit {exit_text}).", started.elapsed().as_secs());
 
-        let code = output.status.code().unwrap_or(-1);
-        if code == MSI_EXIT_REBOOT_REQUIRED {
+        if let Some(problem) = msi_exit_problem(output.status.code()) {
             return Err(StrategyError::Runtime(format!(
-                "MSI install completed but requires a reboot to finalize (msiexec exit {}). Reboot, then verify with `nd300 --version`.",
-                MSI_EXIT_REBOOT_REQUIRED
-            )));
-        }
-        if !output.status.success() {
-            return Err(StrategyError::Runtime(format!(
-                "msiexec exited with code {} (likely user cancel, UAC denied, or install error)",
-                code
+                "msiexec exited with code {exit_text}: {problem}. Action/timing log: {}",
+                log_path.display()
             )));
         }
 
-        verify_post_install(latest).map_err(StrategyError::Runtime)?;
+        verify_post_install(latest).map_err(|error| StrategyError::Runtime(format!(
+            "{error} Action/timing log: {}", log_path.display()
+        )))?;
         Ok(())
-    })();
+    }.await;
 
     // Best-effort cleanup — never alters the result. (msiexec has already exited,
     // so the file is no longer in use.)
@@ -1894,12 +1965,17 @@ fn try_exe_install(url: &str, latest: &str) -> Result<(), StrategyError> {
         verify_checksum(&temp_path, url).map_err(StrategyError::Runtime)?;
 
         eprintln!("  Launching Inno Setup installer...");
-        let output = Command::new(&temp_path)
-            .args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"])
-            .output()
-            .map_err(|e| {
-                StrategyError::Preflight(format!("Failed to spawn EXE installer: {}", e))
-            })?;
+        let mut command = Command::new(&temp_path);
+        command.args(["/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART"]);
+        if let Some(owner) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| registered_install_owner(&exe))
+        {
+            command.arg(format!("/DIR={}", owner.install_location.display()));
+        }
+        let output = command.output().map_err(|e| {
+            StrategyError::Preflight(format!("Failed to spawn EXE installer: {}", e))
+        })?;
         forward_child_output(&output);
 
         if !output.status.success() {
@@ -1918,7 +1994,7 @@ fn try_exe_install(url: &str, latest: &str) -> Result<(), StrategyError> {
 }
 
 #[cfg(not(windows))]
-fn try_msi_install(_url: &str, _latest: &str) -> Result<(), StrategyError> {
+async fn try_msi_install(_url: &str, _latest: &str) -> Result<(), StrategyError> {
     Err(StrategyError::Preflight(
         "MSI installer is Windows-only".into(),
     ))
@@ -2899,15 +2975,51 @@ mod tests {
     }
 
     #[test]
-    fn post_install_version_ok_matches_after_stripping() {
+    fn post_install_version_ok_requires_the_exact_release() {
         // Exact match — the happy path after a successful in-place upgrade.
         assert!(post_install_version_ok("3.1.0", "3.1.0"));
         // Installed string carries a build-metadata suffix the release tag lacks.
-        assert!(post_install_version_ok("3.1.0+sha.abc123", "3.1.0"));
+        assert!(!post_install_version_ok("3.1.0+sha.abc123", "3.1.0"));
         // Mismatch — installer exited 0 but the file replacement didn't take.
         assert!(!post_install_version_ok("3.0.11", "3.1.0"));
         // Empty installed string (e.g. `--version` output failed to parse).
         assert!(!post_install_version_ok("", "3.1.0"));
+    }
+
+    #[test]
+    fn installed_output_requires_identity_exact_version_and_successful_exit() {
+        assert!(
+            validate_installed_output("nd300", "4.0.2", true, Some(0), b"nd300 4.0.2\r\n").is_ok()
+        );
+        assert!(
+            validate_installed_output("speedqx", "4.0.2", true, Some(0), b"speedqx 4.0.2\n")
+                .is_ok()
+        );
+        for output in [
+            b"other 4.0.2".as_slice(),
+            b"nd300 4.0.20",
+            b"nd300 4.0.2 extra",
+            b"nd300 4.0.2+other",
+            b"",
+        ] {
+            assert!(validate_installed_output("nd300", "4.0.2", true, Some(0), output).is_err());
+        }
+        assert!(
+            validate_installed_output("nd300", "4.0.2", false, Some(1), b"nd300 4.0.2").is_err()
+        );
+        assert!(validate_installed_output("nd300", "4.0.2", false, None, b"nd300 4.0.2").is_err());
+        assert!(validate_installed_output("nd300", "4.0.2", true, Some(0), &[255]).is_err());
+    }
+
+    #[test]
+    fn msi_reboot_cancellation_and_failure_are_not_verified_success() {
+        assert!(msi_exit_problem(Some(0)).is_none());
+        for code in [3010, 1641] {
+            assert!(msi_exit_problem(Some(code)).unwrap().contains("reboot"));
+        }
+        assert!(msi_exit_problem(Some(1602)).unwrap().contains("cancelled"));
+        assert!(msi_exit_problem(Some(1603)).unwrap().contains("failed"));
+        assert!(msi_exit_problem(None).is_some());
     }
 
     #[test]

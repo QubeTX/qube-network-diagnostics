@@ -10,7 +10,7 @@ pub struct SharedCache {
     /// `None` on other platforms.
     pub macos_lsof_tcp: Option<Vec<String>>,
     pub ipconfig: Option<IpconfigCache>,
-    pub sysinfo_networks: Option<sysinfo::Networks>,
+    pub sysinfo_networks: Option<std::sync::Arc<sysinfo::Networks>>,
     pub gateway_ip: Option<String>,
 }
 
@@ -29,20 +29,23 @@ impl SharedCache {
     /// Run all pre-fetches concurrently. Each field is `None` on failure
     /// so consumers can fall back to their own subprocess call.
     pub async fn build_for_tech_mode() -> Self {
-        let (netstat, macos_lsof_tcp, ipconfig, networks, gateway) = tokio::join!(
+        let snapshot = super::topology::TopologySnapshot::new();
+        Self::from_snapshot(snapshot.native().await).await
+    }
+
+    pub(super) async fn from_snapshot(native: &super::topology::Native) -> Self {
+        let (netstat, macos_lsof_tcp, ipconfig) = tokio::join!(
             fetch_netstat(),
             fetch_macos_lsof_tcp_lines(),
             fetch_ipconfig(),
-            fetch_sysinfo_networks(),
-            fetch_gateway(),
         );
 
         Self {
             netstat,
             macos_lsof_tcp,
             ipconfig,
-            sysinfo_networks: networks,
-            gateway_ip: gateway,
+            sysinfo_networks: native.networks.clone(),
+            gateway_ip: native.gateway(),
         }
     }
 }
@@ -55,7 +58,7 @@ impl SharedCache {
 pub(super) async fn fetch_macos_lsof_tcp_lines() -> Option<Vec<String>> {
     let mut cmd = tokio::process::Command::new("/usr/sbin/lsof");
     cmd.args(["-nP", "-iTCP", "-FpcPnT"]);
-    let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
+    let output = super::topology::observe(cmd, super::util::QUICK).await?;
     if !output.status.success() {
         return None;
     }
@@ -80,7 +83,7 @@ async fn fetch_netstat() -> Option<NetstatCache> {
 
     let mut cmd = crate::platform::system_command("netstat");
     cmd.args(["-ano"]);
-    let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
+    let output = super::topology::observe(cmd, super::util::QUICK).await?;
 
     let text = String::from_utf8_lossy(&output.stdout);
     let lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
@@ -108,7 +111,7 @@ async fn fetch_netstat() -> Option<NetstatCache> {
     // endpoints remain fixed-width on macOS 26, so `connections` prefers the
     // bounded lsof field cache above when it is available.
     cmd.args(["-anW", "-p", "tcp"]);
-    let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
+    let output = super::topology::observe(cmd, super::util::QUICK).await?;
 
     let text = String::from_utf8_lossy(&output.stdout);
     let lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
@@ -125,7 +128,7 @@ async fn fetch_netstat() -> Option<NetstatCache> {
     // We still fetch `netstat -an` for connection_states.
     let mut cmd = crate::platform::system_command("netstat");
     cmd.args(["-an"]);
-    let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
+    let output = super::topology::observe(cmd, super::util::QUICK).await?;
 
     let text = String::from_utf8_lossy(&output.stdout);
     let lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
@@ -142,7 +145,7 @@ async fn fetch_netstat() -> Option<NetstatCache> {
 async fn fetch_ipconfig() -> Option<IpconfigCache> {
     let mut cmd = crate::platform::system_command("ipconfig");
     cmd.args(["/all"]);
-    let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
+    let output = super::topology::observe(cmd, super::util::QUICK).await?;
 
     let raw = String::from_utf8_lossy(&output.stdout).to_string();
     Some(IpconfigCache { raw })
@@ -152,30 +155,4 @@ async fn fetch_ipconfig() -> Option<IpconfigCache> {
 async fn fetch_ipconfig() -> Option<IpconfigCache> {
     // ipconfig /all is Windows-only; other platforms don't use it
     None
-}
-
-// ── Sysinfo Networks ──────────────────────────────────────────────────────
-
-async fn fetch_sysinfo_networks() -> Option<sysinfo::Networks> {
-    // Blocking system enumeration — run it off the async runtime. `Networks`
-    // is Send, so the object itself crosses back (the cache contract needs the
-    // whole object). A JoinError falls back to None, identical to a fetch
-    // failure, so consumers use their own subprocess fallback.
-    tokio::task::spawn_blocking(|| Some(sysinfo::Networks::new_with_refreshed_list()))
-        .await
-        .unwrap_or(None)
-}
-
-// ── Gateway IP ─────────────────────────────────────────────────────────────
-
-async fn fetch_gateway() -> Option<String> {
-    // Blocking syscall — run it off the async runtime. A JoinError falls back
-    // to None, identical to the Err path.
-    tokio::task::spawn_blocking(|| {
-        default_net::get_default_gateway()
-            .ok()
-            .map(|gw| gw.ip_addr.to_string())
-    })
-    .await
-    .unwrap_or(None)
 }

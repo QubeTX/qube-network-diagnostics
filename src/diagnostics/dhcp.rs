@@ -122,7 +122,7 @@ fn parse_dhcp_from_ipconfig(text: &str) -> Option<Vec<DhcpLease>> {
 async fn collect_windows() -> Option<Vec<DhcpLease>> {
     let mut cmd = crate::platform::system_command("ipconfig");
     cmd.args(["/all"]);
-    let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
+    let output = super::topology::observe(cmd, super::util::QUICK).await?;
 
     let text = String::from_utf8_lossy(&output.stdout);
     parse_dhcp_from_ipconfig(&text)
@@ -132,7 +132,7 @@ async fn collect_windows() -> Option<Vec<DhcpLease>> {
 async fn collect_macos() -> Option<Vec<DhcpLease>> {
     let mut list_cmd = tokio::process::Command::new("/usr/sbin/networksetup");
     list_cmd.arg("-listallhardwareports");
-    let interfaces = super::util::run_with_timeout(list_cmd, super::util::QUICK)
+    let interfaces = super::topology::observe(list_cmd, super::util::QUICK)
         .await
         .map(|output| parse_macos_hardware_devices(&String::from_utf8_lossy(&output.stdout)))
         .filter(|interfaces| !interfaces.is_empty())
@@ -141,7 +141,7 @@ async fn collect_macos() -> Option<Vec<DhcpLease>> {
     let probes = interfaces.into_iter().map(|iface| async move {
         let mut cmd = crate::platform::system_command("ipconfig");
         cmd.args(["getpacket", &iface]);
-        if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
+        if let Some(output) = super::topology::observe(cmd, super::util::QUICK).await {
             if output.status.success() {
                 let text = String::from_utf8_lossy(&output.stdout);
                 return parse_macos_dhcp_packet(&iface, &text);

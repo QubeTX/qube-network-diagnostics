@@ -19,8 +19,11 @@ param(
     [ValidateSet('candidate', 'public')]
     [string]$Mode,
 
-    [ValidateSet('lifecycle', 'takeover', 'refusal')]
+    [ValidateSet('lifecycle', 'takeover', 'refusal', 'timing')]
     [string]$Scenario = 'lifecycle',
+
+    [ValidateSet('fresh', 'upgrade-closed', 'upgrade-open', 'repair-closed', 'repair-open')]
+    [string]$TimingCase = 'fresh',
 
     [ValidateSet('msi-global', 'msi-corporate', 'exe-global', 'exe-corporate', 'cargo')]
     [string]$BaselineOrigin,
@@ -47,6 +50,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 $script:InitialProcessPath = $env:Path
+. "$PSScriptRoot/msi-action-timing.ps1"
 
 # CreateProcessW with CREATE_SUSPENDED maps the exact baseline nd300.exe into a
 # live process without allowing the CLI to exit. This reproduces the Windows
@@ -206,6 +210,7 @@ function Invoke-Checked {
         [Parameter(Mandatory)][string]$Label
     )
 
+    $script:LastCheckedExitCode = $null
     Write-Host "`n==> $Label"
     # PowerShell can return immediately for Windows GUI-subsystem executables
     # such as msiexec and Inno Setup, leaving $LASTEXITCODE stale while the
@@ -226,6 +231,8 @@ function Invoke-Checked {
     if (-not $process) { throw "$Label could not start $FilePath" }
     $process.WaitForExit()
     $code = $process.ExitCode
+    $script:LastCheckedExitCode = $code
+    $process.Dispose()
     if ($code -ne 0) {
         throw "$Label failed with exit code $code"
     }
@@ -433,7 +440,8 @@ function Assert-Version {
         throw "Expected executable is missing: $Executable"
     }
     $result = Invoke-Captured $Executable @('--version') "Read $Executable version"
-    if ($result.ExitCode -ne 0 -or $result.StdOut -notmatch "(?<![0-9])$([regex]::Escape($Version))(?![0-9])") {
+    $name = [IO.Path]::GetFileNameWithoutExtension($Executable)
+    if ($result.ExitCode -ne 0 -or $result.StdOut.Trim() -cne "$name $Version") {
         throw "$Executable did not report expected version $Version (exit=$($result.ExitCode), output=$($result.StdOut))"
     }
 }
@@ -619,20 +627,28 @@ function Install-Artifact {
         [Parameter(Mandatory)][string]$Asset,
         [Parameter(Mandatory)][string]$Label,
         [string]$ArtifactOrigin,
-        [switch]$UseDefaultConsolidation
+        [switch]$UseDefaultConsolidation,
+        [string]$InstallLocation,
+        [switch]$Repair
     )
     if (-not $ArtifactOrigin) { $ArtifactOrigin = $Origin }
     if ($ArtifactOrigin.StartsWith('msi-')) {
         $msiLog = New-MsiLogPath $Label
         $arguments = @('/i', $Asset, '/qn', '/norestart', '/l*v!', $msiLog)
+        if ($InstallLocation) { $arguments += "APPLICATIONFOLDER=$InstallLocation" }
+        if ($Repair) { $arguments += @('REINSTALL=ALL', 'REINSTALLMODE=amus') }
         if (-not $UseDefaultConsolidation) {
             $arguments += @('CLEANCARGO=0', 'CLEANOTHEREDITION=0')
         }
+        $timer = [Diagnostics.Stopwatch]::StartNew()
         try {
             Invoke-Checked 'msiexec.exe' $arguments $Label
         } catch {
             Write-MsiLogTail $msiLog
             throw
+        } finally {
+            $timer.Stop()
+            Write-MsiTimingEvidence -LogPath $msiLog -Label $Label -ElapsedSeconds $timer.Elapsed.TotalSeconds -ExitCode $script:LastCheckedExitCode
         }
     } else {
         $arguments = @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-')
@@ -758,6 +774,53 @@ $installedNd300 = Join-Path $installBin 'nd300.exe'
 $baselineNd300 = Join-Path $baselineInstallBin 'nd300.exe'
 
 Write-Host "Origin=$Origin BaselineOrigin=$BaselineOrigin Scenario=$Scenario Mode=$Mode Baseline=$BaselineVersion Expected=$ExpectedVersion"
+
+if ($Scenario -eq 'timing') {
+    if ($Mode -ne 'candidate' -or -not $Origin.StartsWith('msi-')) {
+        throw 'Timing scenarios require a candidate MSI on a disposable Windows VM'
+    }
+    if ($TimingCase.StartsWith('upgrade') -and ([version]$ExpectedVersion) -le ([version]$BaselineVersion)) {
+        throw "An upgrade timing must advance a distinct released version: baseline=$BaselineVersion candidate=$ExpectedVersion"
+    }
+    Write-Host "MSI timing case=$TimingCase published_baseline=$BaselineVersion candidate=$ExpectedVersion"
+    $candidateAsset = Join-Path $CandidateDir (Get-AssetName)
+    $timingRoot = Join-Path $env:RUNNER_TEMP "nd300-custom-$Origin-$TimingCase"
+    $installBin = Join-Path $timingRoot 'bin'
+    $installedNd300 = Join-Path $installBin 'nd300.exe'
+    $images = @()
+    try {
+        if ($TimingCase.StartsWith('upgrade')) {
+            $baselineAsset = Download-PublishedAsset -Version $BaselineVersion -ForOrigin $Origin
+            Install-Artifact $baselineAsset 'Timing: install baseline in custom location' -InstallLocation $timingRoot
+            Assert-InstallState $BaselineVersion $Origin $installBin
+        } elseif ($TimingCase.StartsWith('repair')) {
+            Install-Artifact $candidateAsset 'Timing: install candidate before repair' -InstallLocation $timingRoot
+            Assert-InstallState $ExpectedVersion $Origin $installBin
+        }
+        if ($TimingCase.EndsWith('-open')) {
+            foreach ($name in @('nd300.exe', 'speedqx.exe')) {
+                $images += Start-SuspendedInstalledImage (Join-Path $installBin $name)
+            }
+        }
+        Install-Artifact $candidateAsset "Timing: $Origin $TimingCase" -InstallLocation $timingRoot -Repair:($TimingCase.StartsWith('repair'))
+        Assert-InstallState $ExpectedVersion $Origin $installBin
+        foreach ($image in $images) {
+            if (-not $image.IsAlive) { throw 'MSI terminated an open package binary during the measured transaction' }
+        }
+        [ordered]@{
+            origin = $Origin; case = $TimingCase; source_sha = $env:GITHUB_SHA
+            baseline_version = $BaselineVersion; candidate_version = $ExpectedVersion
+            installed_version_before = if ($TimingCase.StartsWith('upgrade')) { $BaselineVersion } elseif ($TimingCase.StartsWith('repair')) { $ExpectedVersion } else { $null }
+            run_id = $env:GITHUB_RUN_ID; both_versions_verified = $true
+            install_bin = $installBin; open_image_count = $images.Count
+            open_images_survived = @($images | ForEach-Object { $_.IsAlive })
+        } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $EvidenceDir "$Origin-$TimingCase.json") -Encoding utf8NoBOM
+    } finally {
+        foreach ($image in $images) { $image.Dispose() }
+    }
+    Write-Host "PASS: $Origin $TimingCase MSI action timings captured"
+    exit 0
+}
 
 # 1. Published baseline.
 if ($BaselineOrigin -eq 'cargo') {

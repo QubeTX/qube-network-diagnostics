@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Added a responsive live technician workspace, section search, printing to scrollback and account settings. Added `--plain`, `--tui`, `--speed` and `config` / `--config`.
+- Retain completed technician checks at the wall-clock deadline and identify measurements interrupted by an observed path change. Interface and route consumers share timestamped topology inputs.
+
+### Fixed
+
+- Distinguish unavailable ping probes from measured packet loss. Require observed transfer and valid latency samples for bufferbloat grades. Use the shared Methodology v5 speed display in printed technician reports.
+- Supervise MSI updates with elapsed progress and action logs, and verify both installed executables. Update locked URL and QUIC dependencies for current RustSec advisories.
+
 ### Development
 
 - Classify complete PR/main change sets with a conservative documentation allowlist; retain required lightweight checks while skipping expensive compilation, replay and native installer qualification for docs-only changes. Require positive exact-source full-CI evidence before crate publication or tag qualification, preserving explicit release/repair checks.
