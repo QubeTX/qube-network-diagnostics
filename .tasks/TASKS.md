@@ -16,14 +16,13 @@
 
 - [ ] **Ship technician shortcut and reading-guide fixes** - make available actions visible, package the Unix guide, and verify the public release and workstation upgrade (owner codex) #key412
 
-- [ ] **Fix Windows MSI self-updates from paths with spaces** - publish verified MSI property quoting; direct recovery documented for affected clients (owner codex) #msiarg
-
 - [ ] **Compare live SpeedQX with Ookla and assess measurement accuracy** - alternating browser trials, inspect both measurement contracts, retain limits and correct demonstrated flaws (owner codex) #sqcmp
   - [ ] Record predeclared alternating live comparisons on the same connection
   - [x] Evaluate primary-source methods and SpeedQX implementation against an explicit measurement target
   - [x] Record evidence and justified conclusions without claiming unproven comparative accuracy
 
 ## Done
+- [x] **Fix Windows MSI self-updates from paths with spaces** - publish verified MSI property quoting; direct recovery documented for affected clients (owner codex) (done 2026-12-02) #msiarg
 - [x] **Make network readings scannable** - measured ping, grouped technician findings and optional interpretation guides (owner codex) (done 2026-12-01) #scanui
 - [x] **Live ND-300 technician reports and reliable readings** - responsive reports, partial evidence, configuration and paired installer verification (owner codex) (done 2026-12-01) #liveui
   - [x] Preserve and qualify live readings and partial results
