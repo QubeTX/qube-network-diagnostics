@@ -7,7 +7,7 @@ For the technical version with versions, file paths, and PR links, see [CHANGELO
 ---
 
 
-## Upcoming
+## December 1, 2026 — Live technician reports and Windows update progress
 
 - Browse technician readings while checks run. The report fits the terminal and keeps completed findings if time runs out.
 - Choose how your interactive reports look and whether to include a speed test.
