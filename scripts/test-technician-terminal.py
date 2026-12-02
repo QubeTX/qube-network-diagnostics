@@ -157,16 +157,18 @@ def main():
         con.send("?")
         con.expect("Help / Esc back")
         con.send("\x1b")
-        con.expect("Sections")
+        # The keyboard help itself contains a Sections heading. Wait for the
+        # navigation footer so Unix has consumed Esc before the next key.
+        con.expect("j/k move")
         # Stay alive beyond core collection. A TUI that works only before the
         # large technician futures are polled is not a useful keyboard smoke.
         time.sleep(8)
         con.send("?")
         con.expect("Help / Esc back")
         con.send("\x1b")
-        con.expect("Sections")
+        con.expect("j/k move")
         con.resize(80, 25)
-        con.expect("Sections")
+        con.expect("Tab pane")
         con.send("/")
         con.expect("Enter search")
         con.send("DNS\r")
