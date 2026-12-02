@@ -31,7 +31,7 @@ pub async fn collect() -> Option<Vec<RouteEntry>> {
 async fn collect_windows() -> Option<Vec<RouteEntry>> {
     let mut cmd = crate::platform::system_command("route");
     cmd.args(["print", "-4"]);
-    let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
+    let output = super::topology::observe(cmd, super::util::QUICK).await?;
 
     let text = String::from_utf8_lossy(&output.stdout);
     let mut entries = Vec::new();
@@ -72,7 +72,7 @@ async fn collect_windows() -> Option<Vec<RouteEntry>> {
 async fn collect_macos() -> Option<Vec<RouteEntry>> {
     let mut cmd = crate::platform::system_command("netstat");
     cmd.args(["-rn", "-f", "inet"]);
-    let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
+    let output = super::topology::observe(cmd, super::util::QUICK).await?;
 
     let text = String::from_utf8_lossy(&output.stdout);
     Some(parse_macos_routes(&text))
@@ -111,7 +111,7 @@ fn parse_macos_routes(text: &str) -> Vec<RouteEntry> {
 async fn collect_linux() -> Option<Vec<RouteEntry>> {
     let mut cmd = crate::platform::system_command("ip");
     cmd.args(["route", "show"]);
-    let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
+    let output = super::topology::observe(cmd, super::util::QUICK).await?;
 
     let text = String::from_utf8_lossy(&output.stdout);
     let mut entries = Vec::new();

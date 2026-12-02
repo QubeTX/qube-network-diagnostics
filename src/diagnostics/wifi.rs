@@ -41,7 +41,7 @@ pub async fn collect() -> Option<Vec<WifiLink>> {
     {
         let mut cmd = crate::platform::system_command("netsh");
         cmd.args(["wlan", "show", "interfaces"]);
-        let output = util::run_with_timeout(cmd, util::QUICK).await?;
+        let output = super::topology::observe(cmd, util::QUICK).await?;
         let text = String::from_utf8_lossy(&output.stdout);
         let links = parse_netsh(&text);
         if links.is_empty() {
@@ -55,7 +55,7 @@ pub async fn collect() -> Option<Vec<WifiLink>> {
     {
         let mut json_cmd = tokio::process::Command::new("/usr/sbin/system_profiler");
         json_cmd.args(["SPAirPortDataType", "-json", "-detailLevel", "basic"]);
-        if let Some(output) = util::run_with_timeout(json_cmd, util::PROFILE).await {
+        if let Some(output) = super::topology::observe(json_cmd, util::PROFILE).await {
             if output.status.success() {
                 let links = parse_system_profiler_json(&output.stdout);
                 if serde_json::from_slice::<serde_json::Value>(&output.stdout).is_ok() {
@@ -69,7 +69,7 @@ pub async fn collect() -> Option<Vec<WifiLink>> {
         // `airport` binary, which Apple removed from current macOS releases.
         let mut text_cmd = tokio::process::Command::new("/usr/sbin/system_profiler");
         text_cmd.args(["SPAirPortDataType", "-detailLevel", "basic"]);
-        let output = util::run_with_timeout(text_cmd, util::PROFILE).await?;
+        let output = super::topology::observe(text_cmd, util::PROFILE).await?;
         let links = parse_system_profiler_text(&String::from_utf8_lossy(&output.stdout));
         (!links.is_empty()).then_some(links)
     }
@@ -85,7 +85,7 @@ pub async fn collect() -> Option<Vec<WifiLink>> {
             "dev",
             "wifi",
         ]);
-        if let Some(output) = util::run_with_timeout(cmd, util::QUICK).await {
+        if let Some(output) = super::topology::observe(cmd, util::QUICK).await {
             if output.status.success() {
                 let text = String::from_utf8_lossy(&output.stdout);
                 let links = parse_nmcli(&text);
@@ -98,7 +98,7 @@ pub async fn collect() -> Option<Vec<WifiLink>> {
         // Fallback: iw (no NetworkManager).
         let mut dev_cmd = crate::platform::system_command("iw");
         dev_cmd.arg("dev");
-        let dev_output = util::run_with_timeout(dev_cmd, util::QUICK).await?;
+        let dev_output = super::topology::observe(dev_cmd, util::QUICK).await?;
         let dev_text = String::from_utf8_lossy(&dev_output.stdout);
         let ifaces: Vec<String> = dev_text
             .lines()
@@ -110,7 +110,7 @@ pub async fn collect() -> Option<Vec<WifiLink>> {
         for iface in ifaces {
             let mut link_cmd = crate::platform::system_command("iw");
             link_cmd.args(["dev", &iface, "link"]);
-            if let Some(output) = util::run_with_timeout(link_cmd, util::QUICK).await {
+            if let Some(output) = super::topology::observe(link_cmd, util::QUICK).await {
                 let text = String::from_utf8_lossy(&output.stdout);
                 if let Some(link) = parse_iw_link(&iface, &text) {
                     links.push(link);

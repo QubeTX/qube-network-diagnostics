@@ -3,6 +3,7 @@ use nd_300::cli::{FixArgs, Nd300Cli, Nd300Command};
 use nd_300::config::{Config, OutputFormat};
 use nd_300::diagnostics::{self, DiagnosticResults, DiagnosticStatus};
 use nd_300::render;
+use std::io::IsTerminal;
 
 #[tokio::main]
 async fn main() {
@@ -11,9 +12,22 @@ async fn main() {
     #[cfg(windows)]
     enable_utf8_console();
 
-    let mut config = Config::new().with_colors(!cli.no_color);
+    let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let report = cli.command.is_none()
+        && !(cli.dns || cli.fix || cli.clear_dns || cli.update || cli.uninstall);
+    let interactive_report = interactive && report && !cli.json;
+    let prefs = if interactive_report {
+        nd_300::settings::load().unwrap_or_else(|error| {
+            eprintln!("Settings unavailable ({error}). Using factory defaults.");
+            Default::default()
+        })
+    } else {
+        Default::default()
+    };
+    let mut config = Config::new()
+        .with_colors(!cli.no_color && !prefs.no_color && std::io::stdout().is_terminal());
 
-    if cli.ascii {
+    if cli.ascii || prefs.ascii {
         config = config.with_ascii();
     }
     if cli.json {
@@ -22,7 +36,10 @@ async fn main() {
     if cli.tech {
         config = config.with_tech_mode();
     }
-    if cli.fast {
+    if cli.fast
+        || (prefs.skip_speed
+            && !(cli.speed || cli.deep || cli.max_bytes.is_some() || cli.accept_mlab))
+    {
         config = config.with_skip_speed();
     }
     if cli.verbose {
@@ -53,6 +70,23 @@ async fn main() {
             Nd300Command::Dns => run_dns = true,
             terminal => {
                 let exit_code = match terminal {
+                    Nd300Command::Config => {
+                        if !interactive || cli.json {
+                            eprintln!("ND-300 settings require an interactive terminal.");
+                            2
+                        } else {
+                            match nd_300::settings::run() {
+                                Ok(()) => 0,
+                                Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                                    130
+                                }
+                                Err(error) => {
+                                    eprintln!("Settings: {error}");
+                                    1
+                                }
+                            }
+                        }
+                    }
                     Nd300Command::Fix(args) => nd_300::actions::fix::run(&config, args).await,
                     Nd300Command::Update => nd_300::actions::update::run(&config).await,
                     Nd300Command::ClearDns => nd_300::actions::clear_dns::run(&config).await,
@@ -99,30 +133,52 @@ async fn main() {
         }
     }
 
-    // Safety net: diagnostics shell out and resolve hostnames, which on a
-    // badly-broken network could still take longer than is useful even though
-    // each individual call is bounded. `run_all` enforces a wall-clock cap
-    // internally (see `diagnostics::run_all_cap`) and — when the cap fires —
-    // returns *partial* results: completed checks are real, unfinished ones
-    // carry fabricated `timed_out` Fail rows. The Ctrl-C race keeps manual
-    // interruption prompt. On a healthy network none of this is visible.
     let run_all_cap = diagnostics::run_all_cap(&config);
     let is_json = matches!(config.format, OutputFormat::Json);
-
-    let results = tokio::select! {
-        biased;
-
-        _ = tokio::signal::ctrl_c() => {
-            if is_json {
-                println!("{{\"error\":\"interrupted\",\"interrupted\":true}}");
-            } else {
-                eprintln!("Interrupted.");
+    let use_browser = interactive_report
+        && config.is_tech_mode()
+        && !cli.plain
+        && (cli.tui || !prefs.plain)
+        && std::env::var_os("TERM").is_none_or(|t| t != "dumb");
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let future = diagnostics::run_observed(&config, run_all_cap, use_browser.then_some(tx));
+    let mut scan = Box::pin(future);
+    let mut print_report = true;
+    let finished = if use_browser {
+        use render::workspace::BrowseOutcome;
+        match render::workspace::browse(&config, rx, scan.as_mut()).await {
+            Ok(BrowseOutcome::Finished { results, print }) => {
+                print_report = print;
+                Some(*results)
             }
-            std::process::exit(130);
+            Ok(BrowseOutcome::Interrupted) => {
+                drop(scan);
+                std::process::exit(130);
+            }
+            Err(error) => {
+                eprintln!("Interactive display unavailable ({error}). Printing the report.");
+                None
+            }
         }
-
-        results = diagnostics::run_all(&config, run_all_cap) => results,
+    } else {
+        None
     };
+    let results = match finished {
+        Some(results) => results,
+        None => tokio::select! {
+            biased;
+            _ = nd_300::platform::interrupt_signal() => {
+                drop(scan);
+                if is_json { println!("{{\"error\":\"interrupted\",\"interrupted\":true}}"); }
+                else { eprintln!("Interrupted."); }
+                std::process::exit(130);
+            }
+            results = &mut scan => results,
+        },
+    };
+    if !print_report {
+        std::process::exit(determine_exit_code(&results));
+    }
 
     if results.timed_out && !is_json {
         eprintln!(

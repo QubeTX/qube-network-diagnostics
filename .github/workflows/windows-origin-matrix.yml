@@ -12,6 +12,8 @@ on:
       - 'scripts/verify-ci-evidence.py'
       - 'scripts/test_ci_evidence.py'
       - 'scripts/windows-origin-matrix.ps1'
+      - 'scripts/msi-action-timing.ps1'
+      - 'scripts/test-msi-action-timing.ps1'
       - 'scripts/harden-cargo-dist-windows-installer.ps1'
       - 'scripts/test-harden-cargo-dist-windows-installer.ps1'
       - 'src/actions/migrate.rs'
@@ -19,6 +21,7 @@ on:
       - 'src/actions/takeover.rs'
       - 'src/actions/uninstall.rs'
       - 'src/actions/update.rs'
+      - 'src/actions/update_log.rs'
       - 'src/cli.rs'
       - 'Cargo.toml'
       - 'Cargo.lock'
@@ -62,6 +65,9 @@ jobs:
       version: ${{ steps.metadata.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - name: Verify MSI action timing parser
+        shell: pwsh
+        run: ./scripts/test-msi-action-timing.ps1
       - uses: dtolnay/rust-toolchain@1.97.0
       - uses: Swatinem/rust-cache@v2
       - id: metadata
@@ -164,6 +170,45 @@ jobs:
           name: nd300-windows-candidate-installers
           if-no-files-found: error
           path: ${{ runner.temp }}/nd300-candidate-upload/*
+
+  msi-action-timings:
+    name: MSI timings ${{ matrix.origin }} ${{ matrix.case }}
+    needs: build-candidate
+    if: needs.build-candidate.result == 'success'
+    runs-on: windows-2022
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        origin: [msi-global, msi-corporate]
+        case: [fresh, upgrade-closed, upgrade-open, repair-closed, repair-open]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nd300-windows-candidate-installers
+          path: ${{ runner.temp }}/nd300-candidate
+      - name: Measure native MSI transactions in a custom install location
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          & scripts/windows-origin-matrix.ps1 `
+            -Scenario timing -TimingCase '${{ matrix.case }}' `
+            -Origin '${{ matrix.origin }}' -Mode candidate `
+            -BaselineVersion '${{ needs.build-candidate.outputs.version == '4.0.2' && '4.0.1' || '4.0.2' }}' `
+            -ExpectedVersion '${{ needs.build-candidate.outputs.version }}' `
+            -RepoRoot $env:GITHUB_WORKSPACE `
+            -CandidateDir (Join-Path $env:RUNNER_TEMP 'nd300-candidate') `
+            -Repository '${{ github.repository }}'
+      - name: Retain private-runner timing evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-msi-timings-${{ matrix.origin }}-${{ matrix.case }}-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: error
+          path: ${{ runner.temp }}/nd300-origin-evidence/*
 
   origin-matrix:
     name: ${{ matrix.origin }} (${{ github.event_name == 'pull_request' && 'candidate' || inputs.mode }})

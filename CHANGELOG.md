@@ -5,7 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [4.1.0] - 2026-12-01
+
+### Added
+
+- Added a responsive live technician workspace, section search, printing to scrollback and account settings. Added `--plain`, `--tui`, `--speed` and `config` / `--config`.
+- Retain completed technician checks at the wall-clock deadline and identify measurements interrupted by an observed path change. Interface and route consumers share timestamped topology inputs.
+
+### Fixed
+
+- Distinguish unavailable ping probes from measured packet loss. Require observed transfer and valid latency samples for bufferbloat grades. Use the shared Methodology v5 speed display in printed technician reports.
+- Supervise MSI updates with elapsed progress and action logs, and verify both installed executables. Update locked URL and QUIC dependencies for current RustSec advisories.
 
 ### Development
 

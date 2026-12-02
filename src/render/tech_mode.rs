@@ -148,14 +148,23 @@ pub fn render(results: &DiagnosticResults, config: &Config) -> String {
         let mut b = ReportBuilder::new(label_width, data_width, chars);
         b = b.full_top_border().span_row("  GATEWAY").divider();
         b = b.row("IP Address", &gw.ip);
-        b = b.row("Reachable", if gw.reachable { "Yes" } else { "No" });
+        b = b.row("Probe", gw.probe_evidence.description());
+        b = b.row("Echo Replies", &gw.echo_replies_observed.to_string());
+        b = b.row(
+            "Reachable",
+            match gw.reachable {
+                Some(true) => "Yes",
+                Some(false) => "No echo replies",
+                None => "Unknown",
+            },
+        );
         if let Some(lat) = gw.latency_ms {
             b = b.row("Latency", &format!("{:.1}ms", lat));
         }
-        if gw.packets_sent > 0 {
+        if let (Some(sent), Some(received)) = (gw.packets_sent, gw.packets_received) {
             b = b.row(
                 "Probes",
-                &format!("{}/{} replies", gw.packets_received, gw.packets_sent),
+                &format!("{received}/{sent} received/sent (utility)"),
             );
         }
         output.push_str(&b.finish());
@@ -237,7 +246,22 @@ pub fn render(results: &DiagnosticResults, config: &Config) -> String {
                 b = b.divider();
             }
             b = b.row("Host", &format!("{} ({})", lat.host, lat.label));
-            b = b.row("Reachable", if lat.reachable { "Yes" } else { "No" });
+            b = b.row("Probe", lat.probe_evidence.description());
+            b = b.row("Echo Replies", &lat.echo_replies_observed.to_string());
+            b = b.row(
+                "Reachable",
+                match lat.reachable {
+                    Some(true) => "Yes",
+                    Some(false) => "No echo replies",
+                    None => "Unknown",
+                },
+            );
+            if let (Some(sent), Some(received)) = (lat.packets_sent, lat.packets_received) {
+                b = b.row(
+                    "Probes",
+                    &format!("{received}/{sent} received/sent (utility)"),
+                );
+            }
             if let Some(min) = lat.min_ms {
                 b = b.row("Min", &format!("{:.1}ms", min));
             }
@@ -250,7 +274,12 @@ pub fn render(results: &DiagnosticResults, config: &Config) -> String {
             if let Some(jitter) = lat.jitter_ms {
                 b = b.row("Jitter", &format!("{:.1}ms", jitter));
             }
-            b = b.row("Packet Loss", &format!("{:.0}%", lat.packet_loss));
+            b = b.row(
+                "Packet Loss",
+                &lat.packet_loss
+                    .map(|loss| format!("{loss:.0}%"))
+                    .unwrap_or_else(|| "Unavailable".to_string()),
+            );
         }
         output.push_str(&b.finish());
         output.push('\n');
@@ -258,91 +287,100 @@ pub fn render(results: &DiagnosticResults, config: &Config) -> String {
 
     // Speed test details
     if let Some(ref speed) = results.speed_details {
-        let mut b = ReportBuilder::new(label_width, data_width, chars);
-        b = b.full_top_border().span_row("  SPEED TEST").divider();
+        if speed.measurement.is_some() {
+            output.push_str(&crate::speedtest::display::render_results(
+                speed,
+                !config.use_unicode,
+                config.use_colors,
+            ));
+            output.push('\n');
+        } else {
+            let mut b = ReportBuilder::new(label_width, data_width, chars);
+            b = b.full_top_border().span_row("  SPEED TEST").divider();
 
-        if let Some(ping) = speed.ping_ms {
-            b = b.row("Ping", &format!("{:.1} ms", ping));
-        }
-        if let Some(jitter) = speed.jitter_ms {
-            b = b.row("Jitter", &format!("{:.1} ms", jitter));
-        }
-        let dl_margin = speed
-            .confidence_intervals
-            .as_ref()
-            .and_then(|ci| ci.download.as_ref())
-            .map(|ci| format!(" ±{}", crate::speedtest::format_mbps(ci.margin)))
-            .unwrap_or_default();
-        let ul_margin = speed
-            .confidence_intervals
-            .as_ref()
-            .and_then(|ci| ci.upload.as_ref())
-            .map(|ci| format!(" ±{}", crate::speedtest::format_mbps(ci.margin)))
-            .unwrap_or_default();
-        b = b.row(
-            "Download",
-            &format!(
-                "{}{} (avg)",
-                crate::speedtest::format_mbps(speed.download_mbps),
-                dl_margin
-            ),
-        );
-        b = b.row(
-            "Upload",
-            &format!(
-                "{}{} (avg)",
-                crate::speedtest::format_mbps(speed.upload_mbps),
-                ul_margin
-            ),
-        );
-        if let Some(loss) = speed.packet_loss_pct {
-            b = b.row("Packet Loss", &format!("{:.0}%", loss));
-        }
-        b = b.row("Duration", &format!("{:.1}s", speed.duration_s));
-        if !speed.merge_exclusions.is_empty() {
-            let list = speed
-                .merge_exclusions
-                .iter()
-                .map(|e| {
-                    format!(
-                        "{} {} ({} sample{})",
-                        e.provider,
-                        if e.direction == "download" {
-                            "DL"
-                        } else {
-                            "UL"
-                        },
-                        e.samples,
-                        if e.samples == 1 { "" } else { "s" },
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            b = b.row("Excluded", &list);
-        }
+            if let Some(ping) = speed.ping_ms {
+                b = b.row("Ping", &format!("{:.1} ms", ping));
+            }
+            if let Some(jitter) = speed.jitter_ms {
+                b = b.row("Jitter", &format!("{:.1} ms", jitter));
+            }
+            let dl_margin = speed
+                .confidence_intervals
+                .as_ref()
+                .and_then(|ci| ci.download.as_ref())
+                .map(|ci| format!(" ±{}", crate::speedtest::format_mbps(ci.margin)))
+                .unwrap_or_default();
+            let ul_margin = speed
+                .confidence_intervals
+                .as_ref()
+                .and_then(|ci| ci.upload.as_ref())
+                .map(|ci| format!(" ±{}", crate::speedtest::format_mbps(ci.margin)))
+                .unwrap_or_default();
+            b = b.row(
+                "Download",
+                &format!(
+                    "{}{} (avg)",
+                    crate::speedtest::format_mbps(speed.download_mbps),
+                    dl_margin
+                ),
+            );
+            b = b.row(
+                "Upload",
+                &format!(
+                    "{}{} (avg)",
+                    crate::speedtest::format_mbps(speed.upload_mbps),
+                    ul_margin
+                ),
+            );
+            if let Some(loss) = speed.packet_loss_pct {
+                b = b.row("Packet Loss", &format!("{:.0}%", loss));
+            }
+            b = b.row("Duration", &format!("{:.1}s", speed.duration_s));
+            if !speed.merge_exclusions.is_empty() {
+                let list = speed
+                    .merge_exclusions
+                    .iter()
+                    .map(|e| {
+                        format!(
+                            "{} {} ({} sample{})",
+                            e.provider,
+                            if e.direction == "download" {
+                                "DL"
+                            } else {
+                                "UL"
+                            },
+                            e.samples,
+                            if e.samples == 1 { "" } else { "s" },
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                b = b.row("Excluded", &list);
+            }
 
-        // Per-provider breakdown
-        for provider in &speed.providers {
-            if provider.error.is_some() {
-                continue;
+            // Per-provider breakdown
+            for provider in &speed.providers {
+                if provider.error.is_some() {
+                    continue;
+                }
+                b = b.section_header(&provider.provider);
+                b = b.row("Server", &provider.server);
+                if let Some(ref location) = provider.location {
+                    b = b.row("Location", location);
+                }
+                if let Some(dl) = provider.download_mbps {
+                    b = b.row("Download", &crate::speedtest::format_mbps(dl));
+                }
+                if let Some(ul) = provider.upload_mbps {
+                    b = b.row("Upload", &crate::speedtest::format_mbps(ul));
+                }
+                b = b.row("DL Data", &format_bytes(provider.download_bytes));
+                b = b.row("UL Data", &format_bytes(provider.upload_bytes));
             }
-            b = b.section_header(&provider.provider);
-            b = b.row("Server", &provider.server);
-            if let Some(ref location) = provider.location {
-                b = b.row("Location", location);
-            }
-            if let Some(dl) = provider.download_mbps {
-                b = b.row("Download", &crate::speedtest::format_mbps(dl));
-            }
-            if let Some(ul) = provider.upload_mbps {
-                b = b.row("Upload", &crate::speedtest::format_mbps(ul));
-            }
-            b = b.row("DL Data", &format_bytes(provider.download_bytes));
-            b = b.row("UL Data", &format_bytes(provider.upload_bytes));
-        }
 
-        output.push_str(&b.finish());
-        output.push('\n');
+            output.push_str(&b.finish());
+            output.push('\n');
+        }
     }
 
     // Port details
@@ -374,6 +412,14 @@ pub fn render(results: &DiagnosticResults, config: &Config) -> String {
 
     // == TECHNICIAN DEEP DIAGNOSTICS ==
     if let Some(ref tech) = results.technician {
+        for (reason, checks) in [
+            ("Time limit reached", &tech.unfinished_checks),
+            ("Network path changed", &tech.interrupted_checks),
+        ] {
+            if !checks.is_empty() {
+                output.push_str(&format!("{reason}: {}\n", checks.join(", ")));
+            }
+        }
         output.push_str(&render_technician_details(tech, config));
     }
 
@@ -801,12 +847,28 @@ fn render_technician_details(tech: &TechnicianResults, config: &Config) -> Strin
     if let Some(ref bb) = tech.bufferbloat {
         let mut b = ReportBuilder::new(label_width, data_width, chars);
         b = b.full_top_border().span_row("  BUFFERBLOAT TEST").divider();
-        b = b.row("Grade", &bb.grade);
+        b = b.row("Grade", bb.grade.as_deref().unwrap_or("Unavailable"));
+        b = b.row("Idle Probe", bb.idle_evidence.description());
         b = b.row(
             "Idle Latency",
+            &bb.unloaded_latency_ms
+                .map(|idle| format!("{idle:.1}ms ({} replies)", bb.samples_idle))
+                .unwrap_or_else(|| "Unavailable".to_string()),
+        );
+        b = b.row("Download Test", bb.download_evidence.description());
+        b = b.row("Upload Test", bb.upload_evidence.description());
+        b = b.row(
+            "Down Samples",
             &format!(
-                "{:.1}ms ({} probes)",
-                bb.unloaded_latency_ms, bb.samples_idle
+                "{}/{} with transfer overlap",
+                bb.samples_download, bb.samples_download_observed
+            ),
+        );
+        b = b.row(
+            "Up Samples",
+            &format!(
+                "{}/{} with transfer overlap",
+                bb.samples_upload, bb.samples_upload_observed
             ),
         );
         if let Some(loaded) = bb.loaded_latency_ms {
@@ -951,13 +1013,21 @@ fn render_technician_details(tech: &TechnicianResults, config: &Config) -> Strin
                 b = b.divider();
             }
             b = b.row("Target", &format!("{} ({})", loss.host, loss.label));
+            b = b.row("Probe", loss.probe_evidence.description());
+            b = b.row("Echo Replies", &loss.echo_replies_observed.to_string());
             b = b.row(
                 "Loss",
-                &format!(
-                    "{:.1}% ({}/{} received)",
-                    loss.loss_pct, loss.received, loss.sent
-                ),
+                &loss
+                    .loss_pct
+                    .map(|pct| format!("{pct:.1}%"))
+                    .unwrap_or_else(|| "Unavailable".to_string()),
             );
+            if let (Some(sent), Some(received)) = (loss.sent, loss.received) {
+                b = b.row(
+                    "Probes",
+                    &format!("{received}/{sent} received/sent (utility)"),
+                );
+            }
             if let (Some(min), Some(avg), Some(max)) = (loss.min_ms, loss.avg_ms, loss.max_ms) {
                 b = b.row(
                     "Latency",

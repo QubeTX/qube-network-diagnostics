@@ -207,7 +207,7 @@ async fn get_ipv6_addresses() -> Vec<Ipv6Address> {
     #[cfg(windows)]
     {
         let cmd = crate::platform::system_command("ipconfig");
-        if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
+        if let Some(output) = super::topology::observe(cmd, super::util::QUICK).await {
             let text = String::from_utf8_lossy(&output.stdout);
             let mut current_iface = String::new();
 
@@ -257,7 +257,7 @@ async fn get_ipv6_addresses() -> Vec<Ipv6Address> {
     {
         let mut cmd = crate::platform::system_command("ip");
         cmd.args(["-6", "addr", "show"]);
-        if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
+        if let Some(output) = super::topology::observe(cmd, super::util::QUICK).await {
             let text = String::from_utf8_lossy(&output.stdout);
             let mut current_iface = String::new();
 
@@ -283,7 +283,7 @@ async fn get_ipv6_addresses() -> Vec<Ipv6Address> {
         // Fallback for macOS if `ip` not available
         if addrs.is_empty() {
             let cmd = crate::platform::system_command("ifconfig");
-            if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
+            if let Some(output) = super::topology::observe(cmd, super::util::QUICK).await {
                 let text = String::from_utf8_lossy(&output.stdout);
                 let mut current_iface = String::new();
 

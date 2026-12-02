@@ -1,6 +1,6 @@
 [package]
 name = "nd300"
-version = "4.0.2"
+version = "4.1.0"
 edition = "2021"
 authors = ["Emmett S <hey@emmetts.dev>"]
 description = "Cross-platform network diagnostic tool"
@@ -47,14 +47,17 @@ tokio = { version = "1", features = ["full"] }
 # requests follow the host trust policy; the TLS-inspection diagnostic also
 # compares a native-root handshake with a public-root-only control so a
 # locally trusted enterprise interception certificate remains observable.
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "rustls-tls-webpki-roots", "json", "http2"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "rustls-tls-webpki-roots", "json", "http2", "stream"] }
 serde = { version = "1", features = ["derive"] }
 # `float_roundtrip` makes serde_json's float parser correctly-rounded so the v4
 # golden-vectors.json f64 literals load bit-identically to V8/Rust-std (the
 # default fast parser is up to 1 ULP off, which breaks the bit-exact parity
 # contract in src/speedtest/golden_tests.rs).
 serde_json = { version = "1", features = ["float_roundtrip"] }
-crossterm = "0.28"
+crossterm = "0.29"
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
+dirs = "6"
+tempfile = "3"
 thiserror = "2.0"
 chrono = { version = "0.4", features = ["serde"] }
 indicatif = "0.18"
@@ -82,8 +85,12 @@ ipconfig = "0.3"
 winreg = "0.52"
 
 [target.'cfg(unix)'.dependencies]
+# Poll the controlling TTY with level-triggered readiness so a simultaneous
+# resize and keypress both remain observable on the next poll.
+crossterm = { version = "0.29", features = ["use-dev-tty"] }
 nix = { version = "0.29", features = ["net", "socket"] }
 libc = "0.2"
+signal-hook = "0.3"
 # Native, allowlisted extraction of verified cargo-dist `.tar.xz` archives.
 tar = "0.4"
 xz2 = "0.1"

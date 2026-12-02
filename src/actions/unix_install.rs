@@ -298,13 +298,8 @@ fn validate_macos_install_receipt(
 
 #[cfg(target_os = "macos")]
 fn binary_version_matches_sync(path: &Path, name: &str, expected: &str) -> bool {
-    std::process::Command::new(path)
-        .arg("--version")
-        .output()
-        .ok()
-        .filter(|output| output.status.success())
-        .and_then(|output| parse_version_output(&output.stdout))
-        .is_some_and(|version| version == expected && path.file_name() == Some(OsStr::new(name)))
+    path.file_name() == Some(OsStr::new(name))
+        && super::update::verify_command_version(path, name, expected).is_ok()
 }
 
 pub(crate) fn cargo_dist_receipt_valid(user: &InvokingUser) -> bool {
@@ -1578,28 +1573,14 @@ async fn verify_binary_version(
             output.status.code().unwrap_or(-1)
         ));
     }
-    let installed = parse_version_output(&output.stdout)
-        .ok_or_else(|| format!("could not parse version from {}", path.display()))?;
-    if versions_match(&installed, expected) {
-        Ok(())
-    } else {
-        Err(format!(
-            "{binary_name} reports v{installed}; expected v{expected}"
-        ))
-    }
-}
-
-fn parse_version_output(output: &[u8]) -> Option<String> {
-    String::from_utf8_lossy(output)
-        .split_whitespace()
-        .last()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-}
-
-fn versions_match(installed: &str, expected: &str) -> bool {
-    !installed.is_empty() && installed == expected
+    super::update::validate_installed_output(
+        binary_name,
+        expected,
+        output.status.success(),
+        output.status.code(),
+        &output.stdout,
+    )
+    .map_err(|error| format!("{}: {error}", path.display()))
 }
 
 fn version_core(version: &str) -> &str {
@@ -2977,15 +2958,6 @@ mod tests {
         assert!(checksum_verdict(hash, hash).is_ok());
         assert!(checksum_verdict("deadbeef", hash).is_err());
         assert!(parse_sha256_sidecar(b"not-a-hash archive", "archive").is_none());
-    }
-
-    #[test]
-    fn version_matching_rejects_wrong_or_empty_versions() {
-        assert!(versions_match("3.6.0", "3.6.0"));
-        assert!(!versions_match("3.6.0+sha.abc", "3.6.0"));
-        assert!(!versions_match("3.6.0-rc.1", "3.6.0"));
-        assert!(!versions_match("3.5.2", "3.6.0"));
-        assert!(!versions_match("", "3.6.0"));
     }
 
     #[test]

@@ -5,3 +5,4 @@ pub mod progress;
 pub mod table;
 pub mod tech_mode;
 pub mod user_mode;
+pub mod workspace;

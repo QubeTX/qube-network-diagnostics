@@ -183,7 +183,7 @@ fn parse_vpn_from_ipconfig(text: &str, vpns: &mut Vec<VpnAdapter>) {
 async fn collect_windows_ipconfig(vpns: &mut Vec<VpnAdapter>) {
     let mut cmd = crate::platform::system_command("ipconfig");
     cmd.args(["/all"]);
-    if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
+    if let Some(output) = super::topology::observe(cmd, super::util::QUICK).await {
         let text = String::from_utf8_lossy(&output.stdout);
         parse_vpn_from_ipconfig(&text, vpns);
     }
@@ -269,9 +269,9 @@ async fn collect_macos_active_interfaces() -> std::collections::HashSet<String> 
     let mut routes6 = crate::platform::system_command("netstat");
     routes6.args(["-rn", "-f", "inet6"]);
     let (nwi, routes4, routes6) = tokio::join!(
-        super::util::run_with_timeout(cmd, super::util::QUICK),
-        super::util::run_with_timeout(routes4, super::util::QUICK),
-        super::util::run_with_timeout(routes6, super::util::QUICK),
+        super::topology::observe(cmd, super::util::QUICK),
+        super::topology::observe(routes4, super::util::QUICK),
+        super::topology::observe(routes6, super::util::QUICK),
     );
     let mut active = nwi
         .map(|output| parse_macos_nwi(&String::from_utf8_lossy(&output.stdout)))
@@ -341,7 +341,7 @@ async fn collect_macos_ifconfig(
     active_interfaces: &std::collections::HashSet<String>,
 ) {
     let cmd = crate::platform::system_command("ifconfig");
-    if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
+    if let Some(output) = super::topology::observe(cmd, super::util::QUICK).await {
         let text = String::from_utf8_lossy(&output.stdout);
         vpns.extend(parse_macos_ifconfig(&text, active_interfaces));
     }
@@ -415,7 +415,7 @@ fn parse_macos_ifconfig(
 async fn collect_macos_scutil(vpns: &mut Vec<VpnAdapter>) {
     let mut cmd = crate::platform::system_command("scutil");
     cmd.args(["--nc", "list"]);
-    if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
+    if let Some(output) = super::topology::observe(cmd, super::util::QUICK).await {
         let text = String::from_utf8_lossy(&output.stdout);
         for row in parse_macos_scutil(&text) {
             // Skip if already found via ifconfig.
@@ -472,7 +472,7 @@ fn parse_macos_scutil(text: &str) -> Vec<VpnAdapter> {
 async fn collect_linux_ip_link(vpns: &mut Vec<VpnAdapter>) {
     let mut cmd = crate::platform::system_command("ip");
     cmd.args(["link", "show"]);
-    if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
+    if let Some(output) = super::topology::observe(cmd, super::util::QUICK).await {
         let text = String::from_utf8_lossy(&output.stdout);
         for line in text.lines() {
             let parts: Vec<&str> = line.split_whitespace().collect();
@@ -508,7 +508,7 @@ async fn collect_linux_nmcli(vpns: &mut Vec<VpnAdapter>) {
         "show",
         "--active",
     ]);
-    if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
+    if let Some(output) = super::topology::observe(cmd, super::util::QUICK).await {
         let text = String::from_utf8_lossy(&output.stdout);
         for line in text.lines() {
             let parts: Vec<&str> = line.splitn(3, ':').collect();
@@ -547,7 +547,7 @@ async fn collect_linux_nmcli(vpns: &mut Vec<VpnAdapter>) {
 async fn collect_linux_wireguard(vpns: &mut Vec<VpnAdapter>) {
     let mut cmd = crate::platform::system_command("wg");
     cmd.args(["show", "interfaces"]);
-    if let Some(output) = super::util::run_with_timeout(cmd, super::util::QUICK).await {
+    if let Some(output) = super::topology::observe(cmd, super::util::QUICK).await {
         if output.status.success() {
             let text = String::from_utf8_lossy(&output.stdout);
             for iface in text.split_whitespace() {

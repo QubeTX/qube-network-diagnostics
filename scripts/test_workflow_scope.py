@@ -10,10 +10,11 @@ FULL_ONLY = "${{ needs.changes.result == 'success' && needs.changes.outputs.docs
 WINDOWS_EXISTING_PATHS = {
     ".github/workflows/windows-origin-matrix.yml",
     "scripts/windows-origin-matrix.ps1",
+    "scripts/msi-action-timing.ps1", "scripts/test-msi-action-timing.ps1",
     "scripts/harden-cargo-dist-windows-installer.ps1",
     "scripts/test-harden-cargo-dist-windows-installer.ps1",
     "src/actions/migrate.rs", "src/actions/maintenance.rs", "src/actions/takeover.rs",
-    "src/actions/uninstall.rs", "src/actions/update.rs", "src/cli.rs",
+    "src/actions/uninstall.rs", "src/actions/update.rs", "src/actions/update_log.rs", "src/cli.rs",
     "Cargo.toml", "Cargo.lock", "wix/**", "wix-corporate/**", "inno/**",
 }
 SCOPE_LOGIC_PATHS = {
@@ -80,6 +81,11 @@ class WorkflowScopeTests(unittest.TestCase):
         self.assertEqual(dispatch["mode"]["options"], ["public", "candidate"])
         self.assertEqual(data["jobs"]["build-candidate"]["if"],
                          "github.event_name == 'pull_request' || inputs.mode == 'candidate'")
+        timings = data["jobs"]["msi-action-timings"]
+        self.assertEqual(timings["strategy"]["matrix"], {
+            "origin": ["msi-global", "msi-corporate"],
+            "case": ["fresh", "upgrade-closed", "upgrade-open", "repair-closed", "repair-open"],
+        })
 
 
 if __name__ == "__main__":

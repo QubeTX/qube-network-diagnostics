@@ -25,36 +25,6 @@ use super::triage::{
     MAX_ITERATIONS,
 };
 
-/// Wait for any supported operator/process-manager interruption. Unix service
-/// managers commonly use SIGTERM, and terminal/session loss can deliver
-/// SIGHUP; both must take the same restore-drain path as Ctrl-C.
-async fn fix_interrupt_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-
-        let term = signal(SignalKind::terminate());
-        let hup = signal(SignalKind::hangup());
-        match (term, hup) {
-            (Ok(mut term), Ok(mut hup)) => {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {},
-                    _ = term.recv() => {},
-                    _ = hup.recv() => {},
-                }
-            }
-            _ => {
-                let _ = tokio::signal::ctrl_c().await;
-            }
-        }
-    }
-
-    #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
-    }
-}
-
 /// Seam for injecting scripted diagnostics into the triage loop in tests.
 /// The real implementation wraps `diagnostics::run_all` with the loop's
 /// speed-skipping config.
@@ -373,7 +343,7 @@ pub async fn run_and_finalize(config: &Config) -> i32 {
         let fut = std::panic::AssertUnwindSafe(run(config, &mut session, &restore)).catch_unwind();
         tokio::select! {
             biased;
-            _ = fix_interrupt_signal() => None,
+            _ = crate::platform::interrupt_signal() => None,
             r = fut => Some(r),
         }
     };

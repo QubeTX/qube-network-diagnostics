@@ -6,6 +6,17 @@ use crate::speedtest::{self, Phase, SpeedTestConfig, SpeedTestResult, TestDurati
 use super::DiagnosticResult;
 
 pub async fn check(config: &Config) -> (DiagnosticResult, Option<SpeedTestResult>) {
+    check_with_progress(
+        config,
+        !matches!(config.format, crate::config::OutputFormat::Json),
+    )
+    .await
+}
+
+pub(super) async fn check_with_progress(
+    config: &Config,
+    visible: bool,
+) -> (DiagnosticResult, Option<SpeedTestResult>) {
     let st_config = SpeedTestConfig {
         duration: TestDuration::Seconds(config.speed_duration),
         fastcom_duration: TestDuration::Auto,
@@ -25,7 +36,11 @@ pub async fn check(config: &Config) -> (DiagnosticResult, Option<SpeedTestResult
     };
 
     // Single progress bar covering all phases
-    let pb = create_progress_bar(config);
+    let pb = if visible {
+        create_progress_bar(config)
+    } else {
+        ProgressBar::hidden()
+    };
     let pb_clone = pb.clone();
 
     let result = speedtest::run(
@@ -116,12 +131,26 @@ fn format_speed_summary(result: &SpeedTestResult) -> String {
             v.map(speedtest::format_mbps)
                 .unwrap_or_else(|| "unavailable".into())
         };
-        return format!(
+        let mut summary = format!(
             "{} down / {} up (sustained; {})",
             format(m.download.sustained_mbps),
             format(m.upload.sustained_mbps),
             m.stop_reason
         );
+        if let Some(latency) = &result.http_latency {
+            if let Some(idle) = speedtest::LatencyStats::from_rtts(&latency.idle) {
+                for (name, values) in [("Download", &latency.download), ("Upload", &latency.upload)]
+                {
+                    if let Some(loaded) = speedtest::LatencyStats::from_rtts(values) {
+                        summary.push_str(&format!(
+                            "\n{name} HTTP delay: {:+.1} ms vs idle",
+                            loaded.p50 - idle.p50
+                        ));
+                    }
+                }
+            }
+        }
+        return summary;
     }
     let dl = speedtest::format_mbps(result.download_mbps);
     let ul = speedtest::format_mbps(result.upload_mbps);
