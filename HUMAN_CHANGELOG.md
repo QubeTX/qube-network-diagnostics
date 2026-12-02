@@ -7,6 +7,10 @@ For the technical version with versions, file paths, and PR links, see [CHANGELO
 ---
 
 
+## Upcoming — Windows updates
+
+- The Windows updater can keep your installation folder when its name contains a space. Previously, Windows could display its installer instructions and wait for someone to close them.
+
 ## December 1, 2026 — Ping and clearer network reports
 
 - The standard and fast checks now show how long a ping took and how many destinations answered.
