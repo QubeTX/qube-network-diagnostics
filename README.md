@@ -220,9 +220,9 @@ Bare `nd300` and `nd300 --fast` both show Internet ping in milliseconds and the 
 
 ### Live technician workspace
 
-Run `nd300 -t` in a terminal to browse findings as checks finish. Use `nd300 -t --fast` to skip throughput and loaded-latency traffic. Up/Down or j/k selects a section, Enter opens its readings, Esc goes back, / searches, and ? lists the keys. After collection, p prints the report to scrollback and q closes it with the diagnostic exit code. Quitting a scan in progress interrupts it.
+Run `nd300 -t` in a terminal to browse findings as checks finish. Use `nd300 -t --fast` to skip throughput and loaded-latency traffic. Up/Down or j/k selects a section, Enter opens its readings, Esc goes back, / searches, and ? lists the keys. After collection, p or P closes the workspace and prints the report to terminal scrollback and q closes it with the diagnostic exit code. Quitting a scan in progress interrupts it.
 
-The overview puts exceptions first, followed by connection, performance and reachability readings. Open a section for named adapters, addresses, services or probe destinations. Narrow windows show one pane at a time. Wider windows keep navigation beside the readings and use extra space for related measurement groups. Press **r** in a section for raw evidence and **i** for its interpretation guide. Esc returns to the same section.
+The overview puts exceptions first, followed by connection, performance and reachability readings. Open a section for named adapters, addresses, services or probe destinations. Narrow windows show one pane at a time. Wider windows keep navigation beside the readings and use extra space for related measurement groups. Press **r** or **R** in a section with measurements to toggle raw evidence and **i** for its interpretation guide. Esc returns to the same section.
 
 `nd300 -t --plain` prints the overview and a compact index of technician findings. Piping output uses the same format. Use `nd300 -t --plain --verbose` for an expanded text report or `nd300 -t --json` for all collected fields. Run `nd300 explain` to list the offline reading guides. For example, `nd300 explain ping` covers RTT, jitter, probe coverage and loss without starting a scan.
 
@@ -530,7 +530,7 @@ macOS (user-writable, no `sudo` or `mandb`):
 
 ```sh
 mkdir -p "$HOME/.local/share/man/man1"
-cp man/nd300.1 man/speedqx.1 "$HOME/.local/share/man/man1/"
+cp man/nd300.1 man/nd300-explain.1 man/speedqx.1 "$HOME/.local/share/man/man1/"
 export MANPATH="$HOME/.local/share/man:${MANPATH:-}"
 ```
 
@@ -540,10 +540,11 @@ Linux system-wide:
 
 ```sh
 sudo install -Dm644 man/nd300.1 /usr/local/share/man/man1/nd300.1
+sudo install -Dm644 man/nd300-explain.1 /usr/local/share/man/man1/nd300-explain.1
 sudo install -Dm644 man/speedqx.1 /usr/local/share/man/man1/speedqx.1
 ```
 
-Then use `man nd300` or `man speedqx` to view documentation.
+Use `man nd300` or `man speedqx` for commands. Use `man nd300-explain` for the eight reading guides, also available through `nd300 explain` on every platform.
 
 ## Building from Source
 

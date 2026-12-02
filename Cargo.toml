@@ -1,6 +1,6 @@
 [package]
 name = "nd300"
-version = "4.1.1"
+version = "4.1.2"
 edition = "2021"
 authors = ["Emmett S <hey@emmetts.dev>"]
 description = "Cross-platform network diagnostic tool"
@@ -100,6 +100,7 @@ xz2 = "0.1"
 sha1 = "0.10"
 
 [build-dependencies]
+serde = { version = "1", features = ["derive"] }
 clap = { version = "4.5", features = ["derive"] }
 clap_mangen = "0.2"
 

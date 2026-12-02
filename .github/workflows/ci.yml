@@ -159,6 +159,15 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends wpasupplicant
           cargo test --locked --lib actions::fix::wpa_config::tests::real_parser_preserves_credentials -- --ignored --nocapture
+      - name: Read the shipped offline manual
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          install -Dm644 man/nd300-explain.1 "$RUNNER_TEMP/man/man1/nd300-explain.1"
+          MANPATH="$RUNNER_TEMP/man" MANPAGER=cat man nd300-explain | col -b > "$RUNNER_TEMP/reading-guide.txt"
+          grep -F 'Coverage' "$RUNNER_TEMP/reading-guide.txt"
+          grep -F 'Bufferbloat' "$RUNNER_TEMP/reading-guide.txt"
+
       - name: Test release checksum verifier
         if: runner.os == 'Windows'
         shell: pwsh

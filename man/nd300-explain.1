@@ -1,0 +1,126 @@
+.ie \n(.g .ds Aq \(aq
+.el .ds Aq '
+.TH ND300-EXPLAIN 1
+.SH NAME
+nd300\-explain \- interpret network diagnostic readings
+.SH SYNOPSIS
+\fBnd300 explain\fR [TOPIC] [\-\-json]
+.SH "READING GUIDES"
+Run nd300 explain to list topics or press i in a technician section to read its guide.
+.SS "overview — Reading the report"
+.TP
+\fBScope\fR
+The eight core checks determine the exit code. Technician sections provide observations from the operating system and from probes made during this scan.
+.TP
+\fBStatus\fR
+OK, WARN and FAIL describe the specific check. SKIP records an unavailable or skipped measurement. A deadline can also produce an incomplete report; an unfinished check does not establish that the network failed.
+.TP
+\fBTiming\fR
+A DNS cache entry, interface counter or open socket is a snapshot of existing OS state. A ping, DNS lookup or TCP connection is a probe performed for this report.
+.TP
+\fBFirst comparison\fR
+Start with the first affected layer: local link, gateway, name resolution, then remote service. A working gateway with failing DNS points to a different problem than a missing local address.
+.SS "connection — Adapters, addresses and local links"
+.TP
+\fBAdapters and interfaces\fR
+An adapter is a physical or virtual network device. An interface carries addresses and routes. A computer can have several configured interfaces while only one carries a given connection.
+.TP
+\fBAddresses and DHCP\fR
+IPv4 and IPv6 can coexist on the same interface. A link\-local address serves the local segment. DHCP supplies leased settings on networks that use it; statically configured interfaces need no lease.
+.TP
+\fBWi\-Fi and link speed\fR
+Wi\-Fi signal and negotiated link rate describe the radio link to the access point. Application throughput also depends on contention, overhead and the path beyond that link.
+.TP
+\fBCounters and neighbors\fR
+Byte, error and discard counters usually accumulate while an interface is running. Compare two observations on the same interface to see whether they are increasing. ARP maps nearby IPv4 addresses to link\-layer addresses; a cached neighbor alone does not prove current reachability.
+.PP
+Section names: adapters, interfaces, wifi, dhcp_info, adapter_hw_stats, traffic_counters, arp_table, arp_health
+.SS "routing — Gateway, routes and public addresses"
+.TP
+\fBGateway and route\fR
+The default gateway forwards traffic without a more specific route. Compare its address and interface with the destination route, especially when a VPN or multiple adapters are active.
+.TP
+\fBPublic IP and NAT\fR
+The public lookup reports the address seen by the remote service. A difference from local addresses can reflect NAT, a VPN or a proxy. Provider and location fields describe the lookup service’s estimate for that address.
+.TP
+\fBHops\fR
+A router may forward traffic while declining to answer traceroute. A silent intermediate hop matters more when later hops and the destination are also unreachable.
+.TP
+\fBMTU\fR
+Interface MTU is a local limit in bytes. A path MTU probe estimates what a particular destination path can carry. Tunnels add overhead; a blocked probe can leave the estimate unavailable.
+.PP
+Section names: gateway, routing_table, route_path, public_ip, nat_analysis, ipv6_info, vpn_info, mtu_info, path_mtu
+.SS "ping — Ping, jitter and packet loss"
+.TP
+\fBRound\-trip time (RTT)\fR
+Ping times an ICMP echo request and its reply in milliseconds. ND\-300 probes Cloudflare, Google DNS and OpenDNS. The summary averages the per\-host means for hosts with replies, giving each measured host equal weight.
+.TP
+\fBCoverage\fR
+The host count tells you how many destinations replied. The RTT describes those responders. An incomplete probe can retain a measured RTT, while loss needs reliable packet accounting.
+.TP
+\fBJitter\fR
+ND\-300 takes the average absolute difference between consecutive reply times for each host. A low average RTT with high jitter can still make calls or remote sessions feel uneven.
+.TP
+\fBLoss and filtering\fR
+Loss is the fraction of sent probes that received no echo reply. A firewall or host can deprioritize ICMP. Compare repeated measurements with DNS and TCP results before attributing loss to a broken link.
+.PP
+Section names: latency, packet_loss
+.SS "dns — DNS resolution, cache and validation"
+.TP
+\fBResolver and lookup\fR
+Configured resolvers are the servers selected by the system. The domain probes measure whether the OS resolves names and how long those lookups take. A configured address alone does not verify a server answered.
+.TP
+\fBMultiple answers\fR
+A domain can return several IPv4 or IPv6 addresses for redundancy or load distribution. Compare success across several domains. A warm local cache can shorten lookup time.
+.TP
+\fBCache and reverse DNS\fR
+The DNS cache contains earlier answers retained by the OS until their time\-to\-live expires. A reverse lookup requests a name for an address; many working addresses have no reverse record.
+.TP
+\fBDNSSEC\fR
+A validating resolver should accept a valid signed control and reject a deliberately broken signed name. If the control also fails, the result cannot establish whether validation is working.
+.PP
+Section names: dns, dns_benchmark, dns_cache, reverse_dns
+.SS "ports — TCP ports, sockets and firewalls"
+.TP
+\fBOutbound test\fR
+ND\-300 attempts TCP connections to selected remote services. Open means a connection succeeded to at least one test endpoint. The elapsed time measures the TCP connection, excluding DNS resolution.
+.TP
+\fBBlocked or untested\fR
+A failed connection can reflect remote policy, routing or filtering along the path. An unresolved hostname can prevent the test entirely. A TCP DNS\-port result describes TCP, even though many DNS queries use UDP.
+.TP
+\fBListeners and established sockets\fR
+A listening socket accepts incoming connections on a local address. An established socket has connected to a peer. Loopback listeners serve the local machine; external reachability also depends on interface, routing and firewall policy.
+.TP
+\fBConnection states\fR
+TIME_WAIT is a normal phase after a TCP connection closes. Protocol counters accumulate over time. Interpret unusually high counts alongside changes between scans and the application’s symptoms.
+.PP
+Section names: ports, active_connections, listening_ports, connection_states, protocol_stats, firewall_info
+.SS "speed — Throughput and latency under load"
+.TP
+\fBThroughput\fR
+Download and upload rates are application payload in megabits per second on the tested paths. Compare the same device, interface and provider under similar background traffic.
+.TP
+\fBIdle and loaded latency\fR
+The speed test’s HTTP timing includes an application request. The core ping uses ICMP. During transfers, compare loaded latency with the idle baseline from the same test and path.
+.TP
+\fBBufferbloat\fR
+A queue can build when a busy link receives traffic faster than it can send it. A rise in latency under verified upload or download load helps identify that behavior. The grade needs valid measurements in both directions.
+.TP
+\fBCoverage\fR
+A sustained result summarizes qualifying transfer intervals. A repeatable ceiling requires supporting intervals. A time or byte limit can leave a direction unmeasured. The \-\-fast diagnostic still measures ICMP ping while skipping the speed test.
+.PP
+Section names: speed, bufferbloat
+.SS "services — Proxy, portal, TLS and clock"
+.TP
+\fBProxy and portal\fR
+A proxy can change the route an application uses. A captive portal can redirect an expected response to a sign\-in page. Compare the observed endpoint and response with other connectivity checks.
+.TP
+\fBTLS\fR
+Certificate subject, issuer and validity dates describe the certificate observed along the tested path. An enterprise proxy can present an organization\-issued certificate. Check local policy and trust configuration when interpreting the result.
+.TP
+\fBClock\fR
+NTP compares the local clock with a time source. Clock error can invalidate otherwise legitimate certificates. An unanswered NTP query can also reflect filtering of UDP traffic.
+.PP
+Section names: proxy_config, captive_portal, tls_inspection, clock_sync
+.SH "SEE ALSO"
+nd300(1)

@@ -6,6 +6,8 @@ use std::path::Path;
 // We reference the library's cli module via the crate path.
 #[path = "src/cli.rs"]
 mod cli;
+#[path = "src/reading_help/topics.rs"]
+mod topics;
 
 // Stub the dependency so cli.rs compiles in the build script context.
 // cli.rs uses `crate::speedtest::TestDuration` — we replicate just enough here.
@@ -62,8 +64,46 @@ fn is_dev_source_tree(manifest_dir: &Path) -> bool {
         .any(|marker| normalized.contains(marker))
 }
 
+fn explain_manpage() -> Vec<u8> {
+    use clap_mangen::roff::{bold, roman, Roff};
+
+    let mut guides = Roff::new();
+    guides.control("TH", ["ND300-EXPLAIN", "1"]);
+    guides.control("SH", ["NAME"]);
+    guides.text([roman(
+        "nd300-explain - interpret network diagnostic readings",
+    )]);
+    guides.control("SH", ["SYNOPSIS"]);
+    guides.text([bold("nd300 explain"), roman(" [TOPIC] [--json]")]);
+    guides.control("SH", ["READING GUIDES"]);
+    guides.text([roman(
+        "Run nd300 explain to list topics or press i in a technician section to read its guide.",
+    )]);
+    for guide in topics::GUIDES {
+        guides.control(
+            "SS",
+            [format!("{} — {}", guide.topic, guide.title).as_str()],
+        );
+        for &(label, description) in guide.entries {
+            guides.control("TP", []);
+            guides.text([bold(label)]);
+            guides.text([roman(description)]);
+        }
+        if !guide.sections.is_empty() {
+            guides.control("PP", []);
+            guides.text([roman(format!(
+                "Section names: {}",
+                guide.sections.join(", ")
+            ))]);
+        }
+    }
+    guides.control("SH", ["SEE ALSO"]);
+    guides.text([roman("nd300(1)")]);
+    normalize_manpage(guides.render().into_bytes())
+}
+
 fn main() {
-    // Render both man pages into in-memory buffers first. These steps are
+    // Render the command man pages into in-memory buffers first. These steps are
     // deterministic: a failure here is a genuine bug (a broken CLI definition
     // or a non-UTF-8 render), so we keep the panics.
     let nd300_cmd = cli::Nd300Cli::command();
@@ -78,6 +118,20 @@ fn main() {
     speedqx_man.render(&mut speedqx_buf).unwrap();
     let speedqx_buf = normalize_manpage(speedqx_buf);
 
+    let explain_buf = explain_manpage();
+    let pages = [
+        ("nd300.1", nd300_buf),
+        ("nd300-explain.1", explain_buf),
+        ("speedqx.1", speedqx_buf),
+    ];
+    let write_pages = |directory: &Path| {
+        if fs::create_dir_all(directory).is_ok() {
+            for (name, content) in &pages {
+                let _ = fs::write(directory.join(name), content);
+            }
+        }
+    };
+
     // 1) OUT_DIR/man — always attempt, but strictly best-effort. `cargo install`
     //    on a read-only/sandboxed cache must NEVER panic on a man-page write.
     //    Nothing reads OUT_DIR/man (the release archive uses the committed
@@ -85,10 +139,7 @@ fn main() {
     let out_man_dir =
         std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap_or_else(|_| "man".to_string()))
             .join("man");
-    if fs::create_dir_all(&out_man_dir).is_ok() {
-        let _ = fs::write(out_man_dir.join("nd300.1"), &nd300_buf);
-        let _ = fs::write(out_man_dir.join("speedqx.1"), &speedqx_buf);
-    }
+    write_pages(&out_man_dir);
 
     // 2) Repo man/ — only when building inside a live source checkout, and even
     //    then best-effort. This keeps the committed `man/*.1` fresh on a normal
@@ -97,13 +148,10 @@ fn main() {
     if let Ok(manifest_dir) = std::env::var("CARGO_MANIFEST_DIR") {
         let manifest_dir = std::path::PathBuf::from(manifest_dir);
         if is_dev_source_tree(&manifest_dir) {
-            let root_man_dir = manifest_dir.join("man");
-            if fs::create_dir_all(&root_man_dir).is_ok() {
-                let _ = fs::write(root_man_dir.join("nd300.1"), &nd300_buf);
-                let _ = fs::write(root_man_dir.join("speedqx.1"), &speedqx_buf);
-            }
+            write_pages(&manifest_dir.join("man"));
         }
     }
 
     println!("cargo::rerun-if-changed=src/cli.rs");
+    println!("cargo::rerun-if-changed=src/reading_help/topics.rs");
 }
