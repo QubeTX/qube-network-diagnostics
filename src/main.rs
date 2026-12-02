@@ -70,6 +70,9 @@ async fn main() {
             Nd300Command::Dns => run_dns = true,
             terminal => {
                 let exit_code = match terminal {
+                    Nd300Command::Explain { topic } => {
+                        nd_300::reading_help::print_guide(topic.as_deref(), cli.json)
+                    }
                     Nd300Command::Config => {
                         if !interactive || cli.json {
                             eprintln!("ND-300 settings require an interactive terminal.");

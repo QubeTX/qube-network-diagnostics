@@ -4,6 +4,7 @@ pub mod config;
 pub mod diagnostics;
 pub mod error;
 pub mod platform;
+pub mod reading_help;
 pub mod render;
 pub mod settings;
 pub mod speedtest;

@@ -1,5 +1,7 @@
 pub mod bar;
 pub mod color;
+pub(crate) mod core_readings;
+pub(crate) mod deep_readings;
 pub mod json;
 pub mod progress;
 pub mod table;

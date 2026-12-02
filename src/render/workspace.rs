@@ -1,5 +1,6 @@
 //! A responsive, live view of the same diagnostic pass used by plain reports.
 
+pub(super) mod print;
 pub(crate) mod terminal;
 
 use std::{
@@ -27,6 +28,7 @@ use crate::{
         live::{SectionEvent, CORE_KEYS, TECH_KEYS},
         DiagnosticResult, DiagnosticResults, DiagnosticStatus,
     },
+    render::{core_readings, deep_readings},
 };
 use terminal::TerminalSession;
 
@@ -136,6 +138,15 @@ pub async fn browse(
 struct Reading {
     label: String,
     value: String,
+    kind: ReadingKind,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum ReadingKind {
+    #[default]
+    Row,
+    Heading,
+    Summary,
 }
 
 impl Reading {
@@ -143,6 +154,21 @@ impl Reading {
         Self {
             label: sanitize(&label.into()),
             value: sanitize(&value.into()),
+            kind: ReadingKind::Row,
+        }
+    }
+    fn heading(title: impl Into<String>) -> Self {
+        Self {
+            label: String::new(),
+            value: sanitize(&title.into()),
+            kind: ReadingKind::Heading,
+        }
+    }
+    fn summary(value: impl Into<String>) -> Self {
+        Self {
+            label: String::new(),
+            value: sanitize(&value.into()),
+            kind: ReadingKind::Summary,
         }
     }
     fn text(&self) -> String {
@@ -167,6 +193,7 @@ struct Section {
     status: Option<DiagnosticResult>,
     value: Value,
     readings: Vec<Reading>,
+    observations: Vec<ObservationFinding>,
     revision: u64,
 }
 
@@ -182,6 +209,7 @@ impl Section {
             status: None,
             value: Value::Null,
             readings: Vec::new(),
+            observations: Vec::new(),
             revision: 0,
         }
     }
@@ -189,21 +217,47 @@ impl Section {
         self.revision = self.revision.wrapping_add(1);
         self.ready = true;
         self.status = status;
+        self.deadline = self.status.as_ref().is_some_and(|s| s.timed_out);
         self.value = value;
+        self.observations = if self.core {
+            Vec::new()
+        } else {
+            observation_findings(self.key, &self.value)
+        };
         self.readings.clear();
         if let Some(status) = &self.status {
-            self.readings.push(Reading::new(
-                status_label(Some(&status.status)),
-                &status.summary,
-            ));
+            self.readings.push(Reading::summary(format!(
+                "{}  {}",
+                self.marker(),
+                status.summary
+            )));
             if let Some(detail) = &status.details {
                 self.readings.push(Reading::new("Explanation", detail));
             }
             if status.timed_out {
                 self.readings.push(Reading::new("Collection", "The check exceeded the scan deadline. This is not a confirmed subsystem failure."));
             }
+        } else if let Some(finding) = self.observations.first() {
+            self.readings.push(Reading::summary(format!(
+                "{}  {}",
+                status_label(Some(&finding.status)),
+                finding.summary
+            )));
         }
-        flatten(&self.value, "", &mut self.readings);
+        let groups = if self.core && self.key != "speed" {
+            core_readings::groups(self.key, &self.value)
+        } else {
+            deep_readings::groups(self.key, &self.value)
+        };
+        for group in groups {
+            self.readings.push(Reading::heading(group.title));
+            self.readings.extend(
+                group
+                    .rows
+                    .into_iter()
+                    .map(|(label, value)| Reading::new(label, value)),
+            );
+        }
         if self.value.is_null() {
             self.readings.push(Reading::new(
                 "Readings",
@@ -220,6 +274,8 @@ impl Section {
             "WAIT"
         } else if let Some(status) = &self.status {
             status_label(Some(&status.status))
+        } else if let Some(status) = self.observed_status() {
+            status_label(Some(status))
         } else if self.value.is_null() {
             "N/A"
         } else {
@@ -227,8 +283,160 @@ impl Section {
         }
     }
     fn matches(&self, query: &str) -> bool {
-        self.title.to_lowercase().contains(query) || self.readings.iter().any(|r| r.matches(query))
+        self.title.to_lowercase().contains(query)
+            || self.readings.iter().any(|r| r.matches(query))
+            || value_matches(&self.value, query)
     }
+    fn observed_status(&self) -> Option<&DiagnosticStatus> {
+        self.observations
+            .iter()
+            .min_by_key(|finding| severity_rank(&finding.status))
+            .map(|finding| &finding.status)
+    }
+    fn display_status(&self) -> Option<&DiagnosticStatus> {
+        if self.deadline || self.interrupted {
+            return None;
+        }
+        self.status
+            .as_ref()
+            .map(|status| &status.status)
+            .or_else(|| self.observed_status())
+    }
+    fn raw_readings(&self) -> Vec<Reading> {
+        let mut readings = vec![Reading::heading("Raw evidence")];
+        if self.interrupted || self.deadline {
+            readings.extend(
+                self.readings
+                    .iter()
+                    .filter(|reading| reading.label == "Collection")
+                    .cloned(),
+            );
+        }
+        if let Some(status) = &self.status {
+            readings.push(Reading::summary(format!(
+                "{}  {}",
+                self.marker(),
+                status.summary
+            )));
+        }
+        flatten(&self.value, "", &mut readings);
+        readings
+    }
+}
+
+struct ObservationFinding {
+    status: DiagnosticStatus,
+    summary: String,
+}
+
+fn severity_rank(status: &DiagnosticStatus) -> u8 {
+    match status {
+        DiagnosticStatus::Fail => 0,
+        DiagnosticStatus::Warn => 1,
+        _ => 2,
+    }
+}
+
+/// Deep collectors can identify important conditions without contributing to
+/// the eight core exit verdicts. Preserve their explicit assessment and level.
+fn observation_findings(key: &str, value: &Value) -> Vec<ObservationFinding> {
+    if key == "bufferbloat" {
+        return bufferbloat_findings(value);
+    }
+    let entries: Vec<_> = match value {
+        Value::Array(entries) => entries.iter().collect(),
+        Value::Object(_) => vec![value],
+        _ => Vec::new(),
+    };
+    let array = value.is_array();
+    let mut findings = Vec::new();
+    for entry in entries {
+        let status = match entry.get("level").and_then(Value::as_str) {
+            Some("fail") => DiagnosticStatus::Fail,
+            Some("warn") => DiagnosticStatus::Warn,
+            _ if key == "tls_inspection"
+                && entry.get("detected").and_then(Value::as_bool) == Some(true) =>
+            {
+                DiagnosticStatus::Warn
+            }
+            _ => continue,
+        };
+        let Some(reason) = ["assessment", "description", "summary"]
+            .into_iter()
+            .find_map(|field| {
+                entry
+                    .get(field)
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+            })
+        else {
+            continue;
+        };
+        let context = array
+            .then(|| {
+                ["interface", "label", "host", "target"]
+                    .into_iter()
+                    .find_map(|field| entry.get(field).and_then(Value::as_str))
+            })
+            .flatten();
+        findings.push(ObservationFinding {
+            status,
+            summary: sanitize(&if let Some(context) = context {
+                format!("{context}: {reason}")
+            } else {
+                reason.to_owned()
+            }),
+        });
+    }
+    findings.sort_by_key(|finding| severity_rank(&finding.status));
+    findings
+}
+
+fn bufferbloat_findings(value: &Value) -> Vec<ObservationFinding> {
+    let mut findings = Vec::new();
+    for (direction, grade_field, evidence_field, delta_field) in [
+        (
+            "Download",
+            "download_grade",
+            "download_evidence",
+            "download_bloat_ms",
+        ),
+        (
+            "Upload",
+            "upload_grade",
+            "upload_evidence",
+            "upload_bloat_ms",
+        ),
+    ] {
+        if value.get(evidence_field).and_then(Value::as_str) != Some("measured") {
+            continue;
+        }
+        let Some(delta) = value
+            .get(delta_field)
+            .and_then(Value::as_f64)
+            .filter(|delta| delta.is_finite())
+        else {
+            continue;
+        };
+        let Some(grade) = value.get(grade_field).and_then(Value::as_str) else {
+            continue;
+        };
+        let status = match grade {
+            "F" => DiagnosticStatus::Fail,
+            "C" | "D" => DiagnosticStatus::Warn,
+            _ => continue,
+        };
+        let assessment = if grade == "F" {
+            "severe observed bufferbloat"
+        } else if grade == "D" {
+            "significant observed bufferbloat"
+        } else {
+            "moderate observed bufferbloat"
+        };
+        findings.push(ObservationFinding { status, summary: format!("{direction} grade {grade}: {assessment}; loaded latency increased by {delta:.1} ms during verified traffic") });
+    }
+    findings.sort_by_key(|finding| severity_rank(&finding.status));
+    findings
 }
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
@@ -241,6 +449,10 @@ struct WrappedLine {
     text: String,
     position: Position,
     matched: bool,
+    kind: ReadingKind,
+    label_width: usize,
+    right: Option<Box<WrappedLine>>,
+    column_width: usize,
 }
 
 struct WrappedCache {
@@ -248,6 +460,8 @@ struct WrappedCache {
     revision: u64,
     width: u16,
     query: String,
+    raw: bool,
+    unicode: bool,
     lines: Vec<WrappedLine>,
 }
 
@@ -255,7 +469,6 @@ struct WrappedCache {
 enum Focus {
     Sections,
     Readings,
-    Evidence,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Intent {
@@ -271,10 +484,13 @@ struct Workspace {
     list: ListState,
     focus: Focus,
     positions: BTreeMap<&'static str, Position>,
-    evidence_position: Position,
+    raw_positions: BTreeMap<&'static str, Position>,
+    raw: bool,
+    use_unicode: bool,
     query: String,
     editing_search: bool,
     help: bool,
+    guide: bool,
     help_scroll: usize,
     complete: bool,
     partial: bool,
@@ -283,11 +499,8 @@ struct Workspace {
     notice: String,
     detail_width: u16,
     detail_height: u16,
-    evidence_width: u16,
-    evidence_height: u16,
     revision: u64,
     reading_cache: Option<WrappedCache>,
-    evidence_cache: Option<WrappedCache>,
 }
 
 impl Workspace {
@@ -302,10 +515,13 @@ impl Workspace {
             list: ListState::default(),
             focus: Focus::Sections,
             positions: BTreeMap::new(),
-            evidence_position: Position::default(),
+            raw_positions: BTreeMap::new(),
+            raw: false,
+            use_unicode: true,
             query: String::new(),
             editing_search: false,
             help: false,
+            guide: false,
             help_scroll: 0,
             complete: false,
             partial: false,
@@ -314,11 +530,8 @@ impl Workspace {
             notice: String::new(),
             detail_width: 40,
             detail_height: 10,
-            evidence_width: 30,
-            evidence_height: 10,
             revision: 0,
             reading_cache: None,
-            evidence_cache: None,
         }
     }
     fn update(&mut self, event: SectionEvent) {
@@ -392,12 +605,15 @@ impl Workspace {
     }
     fn visible(&self) -> Vec<usize> {
         let query = self.query.to_lowercase();
-        self.sections
+        let mut visible: Vec<_> = self
+            .sections
             .iter()
             .enumerate()
             .filter(|(i, s)| *i == 0 || query.is_empty() || s.matches(&query))
             .map(|(i, _)| i)
-            .collect()
+            .collect();
+        visible.sort_by_key(|&index| section_group(self.sections[index].key).0);
+        visible
     }
     fn ensure_selected(&mut self) {
         let visible = self.visible();
@@ -415,7 +631,6 @@ impl Workspace {
             .saturating_add_signed(delta)
             .min(visible.len().saturating_sub(1));
         self.selected = visible[target];
-        self.evidence_position = Position::default();
         self.find_reading();
     }
     fn find_reading(&mut self) {
@@ -424,19 +639,29 @@ impl Workspace {
         }
         let query = self.query.to_lowercase();
         let section = &self.sections[self.selected];
-        if let Some((reading, offset)) =
-            section
-                .readings
-                .iter()
-                .enumerate()
-                .find_map(|(index, reading)| {
-                    let text = reading.text().to_lowercase();
-                    text.find(&query)
-                        .map(|offset| (index, text[..offset].chars().count()))
-                })
+        // Search includes the complete evidence. Reveal raw mode only when a
+        // value is absent from the curated readings; it is never the default.
+        if !section
+            .readings
+            .iter()
+            .any(|reading| reading.matches(&query))
+            && value_matches(&section.value, &query)
         {
-            self.positions
-                .insert(section.key, Position { reading, offset });
+            self.raw = true;
+        }
+        let readings = if self.raw {
+            Cow::Owned(section.raw_readings())
+        } else {
+            Cow::Borrowed(&section.readings)
+        };
+        let section_key = section.key;
+        if let Some((reading, offset)) = readings.iter().enumerate().find_map(|(index, reading)| {
+            let text = reading.text().to_lowercase();
+            text.find(&query)
+                .map(|offset| (index, text[..offset].chars().count()))
+        }) {
+            self.active_positions_mut()
+                .insert(section_key, Position { reading, offset });
         }
     }
     fn readings(&self) -> Cow<'_, [Reading]> {
@@ -447,165 +672,285 @@ impl Workspace {
         if !section.ready {
             return Cow::Owned(vec![Reading::new("Collecting", "Readings appear here as this check finishes. You can browse other sections while the scan continues.")]);
         }
-        Cow::Borrowed(&section.readings)
+        if self.raw {
+            Cow::Owned(section.raw_readings())
+        } else {
+            Cow::Borrowed(&section.readings)
+        }
     }
     fn overview(&self) -> Vec<Reading> {
         let mut readings = Vec::new();
-        let issue_count = self
-            .sections
-            .iter()
-            .filter(|s| {
-                s.status.as_ref().is_some_and(|r| {
-                    matches!(r.status, DiagnosticStatus::Warn | DiagnosticStatus::Fail)
-                })
-            })
-            .count();
-        readings.push(Reading::new("Scan", if self.partial { "Finished with incomplete observations. Review TIME and PATH sections; press p to print the partial report." } else if self.complete { "Complete. Browse every section, or press p to print the full report." } else { "Running. Results appear as checks finish; navigation stays available." }));
-        if !self.topology_timestamp.is_empty() {
-            readings.push(Reading::new("Topology observed", &self.topology_timestamp));
+        let issues = self.findings();
+        if issues.is_empty() {
+            readings.push(Reading::summary(if self.complete {
+                if self.partial {
+                    "No confirmed issues; some observations are incomplete."
+                } else {
+                    "No warnings or failures detected."
+                }
+            } else {
+                "No findings reported so far. Diagnostics are still running."
+            }));
+        } else {
+            readings.push(Reading::heading("Needs attention"));
         }
-        readings.push(Reading::new("Issues to review", issue_count.to_string()));
-        let mut core: Vec<_> = self.sections.iter().filter(|s| s.core).collect();
-        core.sort_by_key(|s| match s.status.as_ref().map(|r| &r.status) {
-            Some(DiagnosticStatus::Fail) => 0,
-            Some(DiagnosticStatus::Warn) => 1,
-            None => 2,
-            Some(DiagnosticStatus::Skip) => 3,
-            Some(DiagnosticStatus::Ok) => 4,
-        });
-        for section in core {
+        let deep_findings = issues.iter().any(|(section, _, _)| !section.core);
+        for (section, status, summary) in issues {
             readings.push(Reading::new(
-                format!("{} / {}", section.marker(), section.title),
-                section
-                    .status
-                    .as_ref()
-                    .map(|r| r.summary.as_str())
-                    .unwrap_or("Waiting for this check"),
+                format!(
+                    "{}{} / {}",
+                    if section.core { "" } else { "OBS " },
+                    status_label(Some(status)),
+                    section.title
+                ),
+                summary,
             ));
         }
+        readings.push(Reading::heading("Connection"));
+        for (key, label) in [
+            ("adapters", "Link"),
+            ("interfaces", "Local addresses"),
+            ("gateway", "Gateway"),
+            ("public_ip", "Public address"),
+        ] {
+            readings.push(Reading::new(label, self.snapshot(key)));
+        }
+        readings.push(Reading::heading("Performance"));
+        readings.push(Reading::new("Internet latency", self.snapshot("latency")));
+        readings.push(Reading::new("Throughput", self.snapshot("speed")));
+        readings.push(Reading::new("Sustained loss", self.snapshot("packet_loss")));
+        readings.push(Reading::heading("Reachability"));
+        readings.push(Reading::new("DNS resolution", self.snapshot("dns")));
+        readings.push(Reading::new("TCP connectivity", self.snapshot("ports")));
+        let incomplete: Vec<_> = self
+            .sections
+            .iter()
+            .filter(|s| s.deadline || s.interrupted)
+            .collect();
+        for section in incomplete {
+            readings.push(Reading::new(
+                format!("{} / {}", section.marker(), section.title),
+                if section.interrupted {
+                    "Network path changed; no completed observation for the original path."
+                } else {
+                    "Scan deadline reached; no completed observation."
+                },
+            ));
+        }
+        readings.push(Reading::heading("Scan coverage"));
+        if deep_findings {
+            readings.push(Reading::new("Finding scope", "OBS marks a deep observation to review. Only core verdicts determine the exit status."));
+        }
+        let core_ready = self
+            .sections
+            .iter()
+            .filter(|s| s.core && s.ready && !s.deadline)
+            .count();
         let ready = self
             .sections
             .iter()
             .filter(|s| !s.core && s.key != "overview" && s.ready && !s.deadline && !s.interrupted)
             .count();
         readings.push(Reading::new(
-            "Deep collections",
+            "Collection",
             format!(
-                "{ready}/{} finished. These are evidence, not additional pass/fail verdicts.",
+                "{core_ready}/{} core checks; {ready}/{} deep collectors finished",
+                CORE_KEYS.len(),
                 TECH_KEYS.len()
             ),
         ));
-        for section in self
-            .sections
-            .iter()
-            .filter(|s| !s.core && s.key != "overview" && s.ready && !s.value.is_null())
-        {
-            let count = section.readings.len();
+        if !self.complete {
+            let pending = self
+                .sections
+                .iter()
+                .filter(|s| s.key != "overview" && !s.ready)
+                .map(|s| s.title.as_str())
+                .collect::<Vec<_>>();
             readings.push(Reading::new(
-                &section.title,
-                format!("{count} readings available"),
-            ));
-        }
-        if self.complete && issue_count == 0 {
-            readings.push(Reading::new("Core results", "No warning or failure verdicts. Review skipped checks and unavailable evidence as needed."));
-        }
-        readings
-    }
-    fn evidence(&self) -> Vec<Reading> {
-        let section = &self.sections[self.selected];
-        let mut readings = vec![Reading::new("Section", &section.title)];
-        if self.selected == 0 {
-            readings.push(Reading::new("Verdicts", "Only the eight core diagnostic results determine the report exit code. Deep collections supply context."));
-            readings.push(Reading::new("Navigation", "Enter opens readings. Tab moves between visible panes. Left or Esc returns to sections."));
-        } else if let Some(status) = &section.status {
-            readings.push(Reading::new("Verdict", status_label(Some(&status.status))));
-            readings.push(Reading::new("Summary", &status.summary));
-            if let Some(details) = &status.details {
-                readings.push(Reading::new("Explanation", details));
-            }
-            if status.timed_out {
-                readings.push(Reading::new(
-                    "Deadline",
-                    "This result represents an unfinished check, not a proven subsystem failure.",
-                ));
-            }
-        } else {
-            readings.push(Reading::new(
-                "Collection",
-                if section.interrupted {
-                    "Interrupted by a changed network path"
-                } else if section.deadline {
-                    "Unfinished at the scan deadline"
-                } else if !section.ready {
-                    "Pending"
-                } else if section.value.is_null() {
-                    "Unavailable, unsupported, or skipped"
+                "In progress",
+                if pending.len() <= 3 {
+                    pending.join(", ")
                 } else {
-                    "Available"
+                    format!(
+                        "{} checks collecting; live states appear in Sections",
+                        pending.len()
+                    )
                 },
             ));
-            readings.push(Reading::new("Interpretation", "These observations have no independent pass/fail verdict. Compare them with related core results."));
         }
-        if section.key == "speed" {
-            readings.push(Reading::new("Sustained throughput", "Receiver-accounted throughput measured after warm-up. A repeatable ceiling is reported separately when supported."));
-            readings.push(Reading::new("HTTP loaded delay", "HTTP round-trip measurements under load describe responsiveness; they are distinct from server TCP signals."));
-        }
-        if section.key == "bufferbloat" {
-            readings.push(Reading::new("Loaded delay", "ICMP echo round-trip latency measured during HTTP transfers. Compare the idle and loaded observations for the same route."));
+        let unavailable = self
+            .sections
+            .iter()
+            .filter(|s| {
+                s.key != "overview"
+                    && s.ready
+                    && !s.deadline
+                    && !s.interrupted
+                    && (s.value.is_null()
+                        || s.status
+                            .as_ref()
+                            .is_some_and(|r| r.status == DiagnosticStatus::Skip))
+            })
+            .map(|s| s.title.as_str())
+            .collect::<Vec<_>>();
+        if !unavailable.is_empty() {
+            readings.push(Reading::new(
+                "Unavailable / skipped",
+                if unavailable.len() <= 3 {
+                    unavailable.join(", ")
+                } else {
+                    format!(
+                        "{} checks; browse N/A and SKIP sections for details",
+                        unavailable.len()
+                    )
+                },
+            ));
         }
         if !self.topology_timestamp.is_empty() {
             readings.push(Reading::new("Topology observed", &self.topology_timestamp));
         }
-        let related: &[&str] = match section.key {
-            "dns_cache" | "dns_benchmark" | "reverse_dns" | "tls_inspection" | "proxy_config" => {
-                &["dns", "public_ip", "ports"]
-            }
-            "route_path" | "routing_table" | "arp_table" | "arp_health" | "nat_analysis"
-            | "dhcp_info" => &["interfaces", "gateway", "public_ip"],
-            "wifi" | "mtu_info" | "path_mtu" | "adapter_hw_stats" | "traffic_counters"
-            | "ipv6_info" | "vpn_info" => &["adapters", "interfaces", "gateway"],
-            "packet_loss" | "bufferbloat" => &["latency", "speed", "gateway"],
-            _ => &["gateway", "dns", "latency"],
-        };
-        for key in related {
-            if let Some(related) = self
-                .sections
-                .iter()
-                .find(|s| s.key == *key && s.key != section.key)
-            {
-                readings.push(Reading::new(
-                    format!("Related / {}", related.title),
-                    related
-                        .status
-                        .as_ref()
-                        .map(|r| format!("{} - {}", status_label(Some(&r.status)), r.summary))
-                        .unwrap_or_else(|| "Waiting for this check".into()),
-                ));
-            }
-        }
         readings
     }
-    fn wrapped(&mut self, evidence: bool, width: u16) -> &[WrappedLine] {
-        let revision = if evidence || self.selected == 0 {
+    fn findings(&self) -> Vec<(&Section, &DiagnosticStatus, &str)> {
+        let mut findings = Vec::new();
+        for section in self
+            .sections
+            .iter()
+            .filter(|section| !section.deadline && !section.interrupted)
+        {
+            if let Some(status) = &section.status {
+                if matches!(
+                    status.status,
+                    DiagnosticStatus::Warn | DiagnosticStatus::Fail
+                ) {
+                    findings.push((section, &status.status, status.summary.as_str()));
+                }
+            }
+            for observation in &section.observations {
+                findings.push((section, &observation.status, observation.summary.as_str()));
+            }
+        }
+        findings.sort_by_key(|(_, status, _)| severity_rank(status));
+        findings
+    }
+    fn snapshot(&self, key: &str) -> String {
+        let section = self
+            .sections
+            .iter()
+            .find(|s| s.key == key)
+            .expect("known snapshot key");
+        if section.interrupted {
+            return "Interrupted: network path changed".into();
+        }
+        if section.deadline {
+            return "Incomplete: scan deadline reached".into();
+        }
+        if !section.ready {
+            return "Collecting...".into();
+        }
+        if let Some(status) = &section.status {
+            if section.key == "speed"
+                && status.status == DiagnosticStatus::Ok
+                && section
+                    .value
+                    .get("measurement")
+                    .is_some_and(Value::is_object)
+            {
+                let download = section
+                    .value
+                    .pointer("/measurement/download/sustainedMbps")
+                    .and_then(Value::as_f64);
+                let upload = section
+                    .value
+                    .pointer("/measurement/upload/sustainedMbps")
+                    .and_then(Value::as_f64);
+                if download.is_none() && upload.is_none() {
+                    return status.summary.clone();
+                }
+                let rate = |direction: &str| {
+                    section
+                        .value
+                        .pointer(&format!("/measurement/{direction}/sustainedMbps"))
+                        .and_then(Value::as_f64)
+                        .map(|v| format!("{v:.1} Mbps"))
+                        .unwrap_or_else(|| "unavailable".into())
+                };
+                return format!("Down {} / Up {}", rate("download"), rate("upload"));
+            }
+            return core_readings::headline(key, &section.value, status);
+        }
+        if key == "packet_loss" {
+            if let Some(rows) = section.value.as_array() {
+                if rows.is_empty() {
+                    return "No completed endpoint measurements".into();
+                }
+                return rows
+                    .iter()
+                    .map(|row| {
+                        let label = row
+                            .get("label")
+                            .and_then(Value::as_str)
+                            .unwrap_or("Endpoint");
+                        let loss = row
+                            .get("loss_pct")
+                            .and_then(Value::as_f64)
+                            .map(|v| format!("{v:.1}% loss"))
+                            .unwrap_or_else(|| "measurement unavailable".into());
+                        format!("{label} {loss}")
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" / ");
+            }
+        }
+        "Unavailable, unsupported, or skipped".into()
+    }
+    fn active_positions_mut(&mut self) -> &mut BTreeMap<&'static str, Position> {
+        if self.raw {
+            &mut self.raw_positions
+        } else {
+            &mut self.positions
+        }
+    }
+    fn position(&self) -> Position {
+        let positions = if self.raw {
+            &self.raw_positions
+        } else {
+            &self.positions
+        };
+        positions
+            .get(self.sections[self.selected].key)
+            .copied()
+            .unwrap_or_default()
+    }
+    fn wrapped(&mut self, width: u16) -> &[WrappedLine] {
+        let revision = if self.selected == 0 {
             self.revision
         } else {
             self.sections[self.selected].revision
         };
-        let cache = if evidence {
-            &self.evidence_cache
-        } else {
-            &self.reading_cache
-        };
+        let cache = &self.reading_cache;
         if !cache.as_ref().is_some_and(|cache| {
             cache.selected == self.selected
                 && cache.revision == revision
                 && cache.width == width
                 && cache.query == self.query
+                && cache.raw == self.raw
+                && cache.unicode == self.use_unicode
         }) {
-            let readings = if evidence {
-                Cow::Owned(self.evidence())
+            let readings = self.readings();
+            let readings = if !self.use_unicode && !(self.raw && self.selected != 0) {
+                Cow::Owned(
+                    readings
+                        .iter()
+                        .map(|reading| Reading {
+                            label: ascii_ui(&reading.label),
+                            value: ascii_ui(&reading.value),
+                            kind: reading.kind,
+                        })
+                        .collect::<Vec<_>>(),
+                )
             } else {
-                self.readings()
+                readings
             };
             let lines = wrap_readings(&readings, width.max(1), &self.query);
             let cache = WrappedCache {
@@ -613,54 +958,33 @@ impl Workspace {
                 revision,
                 width,
                 query: self.query.clone(),
+                raw: self.raw,
+                unicode: self.use_unicode,
                 lines,
             };
-            if evidence {
-                self.evidence_cache = Some(cache);
-            } else {
-                self.reading_cache = Some(cache);
-            }
+            self.reading_cache = Some(cache);
         }
-        &if evidence {
-            self.evidence_cache.as_ref()
-        } else {
-            self.reading_cache.as_ref()
-        }
-        .expect("cache initialized above")
-        .lines
+        &self
+            .reading_cache
+            .as_ref()
+            .expect("cache initialized above")
+            .lines
     }
     fn scroll(&mut self, delta: isize) {
-        if self.help {
+        if self.help || self.guide {
             self.help_scroll = self.help_scroll.saturating_add_signed(delta);
             return;
         }
-        let evidence = self.focus == Focus::Evidence;
-        let width = if evidence {
-            self.evidence_width
-        } else {
-            self.detail_width
-        };
-        let height = if evidence {
-            self.evidence_height
-        } else {
-            self.detail_height
-        } as usize;
+        let width = self.detail_width;
+        let height = self.detail_height as usize;
         let key = self.sections[self.selected].key;
-        let position = if evidence {
-            self.evidence_position
-        } else {
-            self.positions.get(key).copied().unwrap_or_default()
-        };
-        let lines = self.wrapped(evidence, width.max(1));
+        let position = self.position();
+        let lines = self.wrapped(width.max(1));
         let limit = lines.len().saturating_sub(height.max(1));
         let current = line_at(lines, position).min(limit);
         let next = current.saturating_add_signed(delta).min(limit);
         let position = lines.get(next).map(|l| l.position).unwrap_or_default();
-        if evidence {
-            self.evidence_position = position;
-        } else {
-            self.positions.insert(key, position);
-        }
+        self.active_positions_mut().insert(key, position);
     }
     fn key(&mut self, key: KeyEvent) -> Intent {
         if key.kind == KeyEventKind::Release {
@@ -699,15 +1023,18 @@ impl Workspace {
             }
             return Intent::None;
         }
-        if self.help {
+        if self.help || self.guide {
             match key.code {
                 KeyCode::Esc | KeyCode::Char('?') | KeyCode::Enter | KeyCode::Char('q') => {
-                    self.help = false
+                    self.help = false;
+                    self.guide = false;
                 }
                 KeyCode::Down | KeyCode::Char('j') => self.scroll(1),
                 KeyCode::Up | KeyCode::Char('k') => self.scroll(-1),
                 KeyCode::PageDown => self.scroll(self.detail_height.max(1) as isize),
                 KeyCode::PageUp => self.scroll(-(self.detail_height.max(1) as isize)),
+                KeyCode::Home => self.help_scroll = 0,
+                KeyCode::End => self.help_scroll = usize::MAX,
                 _ => {}
             }
             return Intent::None;
@@ -724,19 +1051,27 @@ impl Workspace {
                 self.help = true;
                 self.help_scroll = 0;
             }
+            KeyCode::Char('i') => {
+                self.guide = true;
+                self.help_scroll = 0;
+            }
+            KeyCode::Char('r') if self.selected != 0 => {
+                self.raw = !self.raw;
+                self.focus = Focus::Readings;
+                if self.raw {
+                    self.find_reading();
+                }
+            }
             KeyCode::Enter | KeyCode::Right | KeyCode::Char('l') => self.focus = Focus::Readings,
             KeyCode::Tab => {
                 self.focus = match self.focus {
                     Focus::Sections => Focus::Readings,
-                    Focus::Readings if self.evidence_width != 0 => Focus::Evidence,
                     _ => Focus::Sections,
                 }
             }
             KeyCode::BackTab => {
                 self.focus = match self.focus {
-                    Focus::Evidence => Focus::Readings,
                     Focus::Readings => Focus::Sections,
-                    Focus::Sections if self.evidence_width != 0 => Focus::Evidence,
                     _ => Focus::Readings,
                 }
             }
@@ -793,17 +1128,10 @@ fn draw(frame: &mut Frame, state: &mut Workspace, config: &Config) {
     if area.is_empty() {
         return;
     }
+    state.use_unicode = config.use_unicode;
     let compact = area.height < 15;
-    let header = if compact { 1 } else { 3 };
-    let footer = if area.height > 3 {
-        if compact {
-            1
-        } else {
-            2
-        }
-    } else {
-        0
-    };
+    let header = if compact { 1 } else { 2 };
+    let footer = if area.height > 3 { 1 } else { 0 };
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
@@ -836,92 +1164,81 @@ fn draw(frame: &mut Frame, state: &mut Workspace, config: &Config) {
         accent.add_modifier(Modifier::BOLD),
     ))];
     if !compact {
-        let issues = state
-            .sections
-            .iter()
-            .filter(|s| {
-                s.status.as_ref().is_some_and(|r| {
-                    matches!(r.status, DiagnosticStatus::Warn | DiagnosticStatus::Fail)
-                })
-            })
-            .count();
+        let issues = state.findings().len();
         header_lines.push(Line::from(
             config
                 .title
                 .as_ref()
                 .map(|title| sanitize(title))
-                .unwrap_or_else(|| format!("{issues} core warning/failure verdicts to review")),
+                .unwrap_or_else(|| {
+                    if issues == 0 {
+                        if state.complete {
+                            "Review the snapshot and browse individual measurements.".into()
+                        } else {
+                            "Results update as each check finishes.".into()
+                        }
+                    } else {
+                        format!("{issues} findings to review")
+                    }
+                }),
         ));
-        header_lines.push(Line::from(if state.complete {
-            "Review the findings, then press p to print or q to close."
-        } else {
-            "Browse while diagnostics run. Waiting checks update in place."
-        }));
     }
     frame.render_widget(Paragraph::new(header_lines), chunks[0]);
     state.ensure_selected();
-    if state.help {
+    if state.help || state.guide {
         draw_help(frame, state, config, chunks[1]);
     } else {
         let mode = layout_mode(area);
-        if mode != LayoutMode::Wide && state.focus == Focus::Evidence {
-            state.focus = Focus::Readings;
-        }
         match mode {
             LayoutMode::Narrow => {
-                state.evidence_width = 0;
                 if state.focus == Focus::Sections {
                     draw_sections(frame, state, config, chunks[1]);
                 } else {
-                    draw_readings(frame, state, config, chunks[1], false);
+                    draw_readings(frame, state, config, chunks[1]);
                 }
             }
             LayoutMode::Medium => {
-                state.evidence_width = 0;
                 let panes = Layout::default()
                     .direction(Direction::Horizontal)
                     .constraints([Constraint::Length(27), Constraint::Min(1)])
                     .split(chunks[1]);
                 draw_sections(frame, state, config, panes[0]);
-                draw_readings(frame, state, config, panes[1], false);
+                draw_readings(frame, state, config, panes[1]);
             }
             LayoutMode::Wide => {
                 let panes = Layout::default()
                     .direction(Direction::Horizontal)
-                    .constraints([
-                        Constraint::Length(29),
-                        Constraint::Percentage(52),
-                        Constraint::Min(28),
-                    ])
+                    .constraints([Constraint::Length(31), Constraint::Min(1)])
                     .split(chunks[1]);
                 draw_sections(frame, state, config, panes[0]);
-                draw_readings(frame, state, config, panes[1], false);
-                draw_readings(frame, state, config, panes[2], true);
+                draw_readings(frame, state, config, panes[1]);
             }
         }
     }
     if footer != 0 {
-        let prompt = if state.editing_search {
+        let prompt = if state.help || state.guide {
+            if area.width < 40 {
+                "Esc back  j/k scroll".into()
+            } else {
+                "Esc back  j/k scroll  PgUp/Dn page".into()
+            }
+        } else if state.editing_search {
             format!("/{}  [Enter search / Esc clear]", sanitize(&state.query))
         } else if !state.notice.is_empty() {
             state.notice.clone()
         } else if !state.query.is_empty() {
             format!("Search: {}   / edit   Esc clear", sanitize(&state.query))
         } else if area.width < 62 {
-            "j/k move  Enter/Esc view  / search  ? help  q quit".into()
+            "j/k move  Enter/Esc view  i explain  ? help".into()
         } else {
-            "Arrows/j/k move  Tab pane  PgUp/Dn scroll  Enter/Esc view  / search  ? help  p print  q quit".into()
+            let detail = if state.raw && state.selected != 0 {
+                "r grouped"
+            } else {
+                "r raw"
+            };
+            format!("j/k move  Tab pane  / search  {detail}  i explain  ? help  p print  q quit")
         };
-        let mut lines = vec![Line::from(Span::styled(prompt, accent))];
-        if footer > 1 {
-            let section = &state.sections[state.selected];
-            lines.push(Line::from(format!(
-                "{} / {}  |  {}",
-                state.selected + 1,
-                state.sections.len(),
-                section.title
-            )));
-        }
+        let lines = vec![Line::from(Span::styled(prompt, accent))];
         frame.render_widget(Paragraph::new(lines), chunks[2]);
     }
 }
@@ -954,24 +1271,53 @@ fn panel<'a>(title: impl Into<Line<'a>>, focused: bool, config: &Config) -> Bloc
 fn draw_sections(frame: &mut Frame, state: &mut Workspace, config: &Config, area: Rect) {
     let visible = state.visible();
     let count = visible.len();
-    let items: Vec<_> = visible
-        .iter()
-        .map(|&index| {
-            let section = &state.sections[index];
-            let marker = if index == 0 { "HOME" } else { section.marker() };
-            let style = status_style(section.status.as_ref().map(|r| &r.status), config);
-            ListItem::new(Line::from(vec![
-                Span::styled(format!("{marker:4} "), style),
-                Span::raw(&section.title),
-            ]))
-        })
-        .collect();
-    state
-        .list
-        .select(visible.iter().position(|&i| i == state.selected));
+    let mut items = Vec::new();
+    let mut previous_group = "";
+    let mut selected = None;
+    for &index in &visible {
+        let section = &state.sections[index];
+        let group = section_group(section.key).1;
+        if group != previous_group && !group.is_empty() {
+            items.push(ListItem::new(Line::from(Span::styled(
+                group,
+                accent(config).add_modifier(Modifier::BOLD),
+            ))));
+        }
+        previous_group = group;
+        if index == state.selected {
+            selected = Some(items.len());
+        }
+        let marker = if index == 0 || section.marker() == "DATA" {
+            ""
+        } else {
+            section.marker()
+        };
+        let style = status_style(section.display_status(), config);
+        let available = area.width.saturating_sub(4) as usize;
+        let label = format!(
+            "{}{}",
+            section.title,
+            if marker.is_empty() {
+                String::new()
+            } else {
+                format!("  {marker}")
+            }
+        );
+        items.push(ListItem::new(
+            wrap_text(&label, available)
+                .into_iter()
+                .map(|(text, _)| Line::from(Span::styled(text, style)))
+                .collect::<Vec<_>>(),
+        ));
+    }
+    state.list.select(selected);
     let list = List::new(items)
         .block(panel(
-            format!("Sections ({count})"),
+            if state.query.is_empty() {
+                "Sections".into()
+            } else {
+                format!("Sections ({count})")
+            },
             state.focus == Focus::Sections,
             config,
         ))
@@ -983,59 +1329,30 @@ fn draw_sections(frame: &mut Frame, state: &mut Workspace, config: &Config, area
     }
 }
 
-fn draw_readings(
-    frame: &mut Frame,
-    state: &mut Workspace,
-    config: &Config,
-    area: Rect,
-    evidence: bool,
-) {
-    let focused = state.focus
-        == if evidence {
-            Focus::Evidence
-        } else {
-            Focus::Readings
-        };
-    let title = if evidence {
-        "Evidence & context".into()
+fn draw_readings(frame: &mut Frame, state: &mut Workspace, config: &Config, area: Rect) {
+    let focused = state.focus == Focus::Readings;
+    let section = &state.sections[state.selected];
+    let title = if state.raw && state.selected != 0 {
+        format!("{} / raw evidence / r grouped", section.title)
     } else {
-        state.sections[state.selected].title.clone()
+        section.title.clone()
     };
     let block = panel(title, focused, config);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    if evidence {
-        state.evidence_width = inner.width;
-        state.evidence_height = inner.height;
-    } else {
-        state.detail_width = inner.width;
-        state.detail_height = inner.height;
-    }
+    state.detail_width = inner.width;
+    state.detail_height = inner.height;
     if inner.is_empty() {
         return;
     }
-    let key = state.sections[state.selected].key;
-    let position = if evidence {
-        state.evidence_position
-    } else {
-        state.positions.get(key).copied().unwrap_or_default()
-    };
-    let wrapped = state.wrapped(evidence, inner.width);
+    let position = state.position();
+    let wrapped = state.wrapped(inner.width);
     let start = line_at(wrapped, position).min(wrapped.len().saturating_sub(inner.height as usize));
     let lines: Vec<_> = wrapped
         .iter()
         .skip(start)
         .take(inner.height as usize)
-        .map(|line| {
-            Line::from(Span::styled(
-                line.text.clone(),
-                if line.matched {
-                    accent(config).add_modifier(Modifier::BOLD)
-                } else {
-                    Style::default()
-                },
-            ))
-        })
+        .map(|line| styled_line(line, config))
         .collect();
     frame.render_widget(Paragraph::new(lines), inner);
     if wrapped.len() > inner.height as usize && area.width > 14 && area.height > 2 {
@@ -1054,24 +1371,36 @@ fn draw_readings(
 }
 
 const HELP: &[(&str, &str)] = &[
-    ("Live collection", "All checks belong to one diagnostic pass. WAIT becomes a core verdict or DATA when its collector finishes. N/A means unavailable, unsupported, or skipped. TIME means unfinished at the deadline; PATH means interrupted by a changed network path. Deep collections do not determine the exit code."),
+    ("Live collection", "All checks belong to one diagnostic pass. WAIT becomes a core verdict or a collected observation. Deep collectors with an explicit warning/failure assessment also show WARN/FAIL in Sections and appear as OBS findings in Overview. N/A means unavailable, unsupported, or skipped. TIME means unfinished at the deadline; PATH means interrupted by a changed network path. Only the eight core verdicts determine the exit code."),
     ("Sections", "Up/Down or j/k selects a section. Home/End goes to the first/last section. PgUp/PgDown moves a page. Enter or Right opens its readings."),
     ("Readings", "Up/Down or j/k scrolls every reading. PgUp/PgDown scrolls a page. Home/End jumps to the beginning/end. Long values wrap, including unbroken addresses and names."),
-    ("Panes", "Tab and Shift+Tab move focus between visible panes. Left or Esc returns to sections. Narrow and portrait windows show one pane at a time; Enter opens readings and Esc returns. Wider windows add a contextual evidence pane."),
+    ("Panes", "Tab and Shift+Tab move between sections and readings. Left or Esc returns to sections. Narrow and portrait windows show one pane at a time; Enter opens readings and Esc returns. Wide windows arrange measurement groups in columns."),
+    ("Interpret results", "Press i from any section for its offline interpretation guide: what is measured, terminology, evidence limits, and practical follow-up. Scroll with j/k or PgUp/PgDown. Esc returns to the same selection and reading position. The same guides are available outside this workspace with nd300 explain [topic]."),
+    ("Raw evidence", "Grouped readings are the default. Press r from any measurement section to inspect every serialized observation, including fields that do not appear in the grouped summary. Press r again to return. Raw evidence works at every terminal size and keeps a separate scroll position."),
     ("Search", "Press / and type a reading, value, or section name. Enter applies the filter; matching sections remain in the list and matching readings are emphasized. Esc clears a filter. Ctrl+C always cancels, even in search."),
     ("Print", "After collection finishes, p closes this screen and prints the full technician report into terminal scrollback. It uses the existing results and does not start another scan."),
     ("Close", "q closes the workspace. Closing during collection cancels the scan. Ctrl+C cancels with an interrupted exit. Esc closes this help or returns to sections before exiting."),
 ];
 
 fn draw_help(frame: &mut Frame, state: &mut Workspace, config: &Config, area: Rect) {
-    let block = panel("Help / Esc back", true, config);
+    let guide = crate::reading_help::for_section(state.sections[state.selected].key);
+    let title = if state.guide {
+        "Esc back / Guide"
+    } else {
+        "Help / Esc back"
+    };
+    let block = panel(title, true, config);
     let inner = block.inner(area);
     frame.render_widget(block, area);
-    let readings = HELP
+    let entries = if state.guide { guide.entries } else { HELP };
+    let mut readings = entries
         .iter()
-        .map(|&(label, value)| Reading::new(label, value))
+        .flat_map(|&(label, value)| [Reading::heading(label), Reading::new("", value)])
         .collect::<Vec<_>>();
-    let lines = wrap_readings(&readings, inner.width.max(1), "");
+    if state.guide {
+        readings.insert(0, Reading::summary(guide.title));
+    }
+    let lines = wrap_single(&readings, inner.width.max(1), "", 0);
     state.detail_height = inner.height;
     state.help_scroll = state
         .help_scroll
@@ -1082,7 +1411,7 @@ fn draw_help(frame: &mut Frame, state: &mut Workspace, config: &Config, area: Re
                 .iter()
                 .skip(state.help_scroll)
                 .take(inner.height as usize)
-                .map(|l| Line::from(l.text.clone()))
+                .map(|l| styled_line(l, config))
                 .collect::<Vec<_>>(),
         ),
         inner,
@@ -1117,7 +1446,21 @@ fn status_label(status: Option<&DiagnosticStatus>) -> &'static str {
     }
 }
 
-fn section_title(key: &str) -> &str {
+fn section_group(key: &str) -> (u8, &'static str) {
+    match key {
+        "overview" => (0, ""),
+        "adapters" | "interfaces" | "gateway" | "public_ip" | "wifi" | "dhcp_info"
+        | "ipv6_info" | "mtu_info" | "vpn_info" => (1, "CONNECTION"),
+        "latency" | "speed" | "packet_loss" | "bufferbloat" | "dns_benchmark"
+        | "traffic_counters" | "adapter_hw_stats" => (2, "PERFORMANCE"),
+        "dns" | "ports" | "route_path" | "path_mtu" | "captive_portal" | "tls_inspection"
+        | "reverse_dns" => (3, "REACHABILITY"),
+        "arp_table" | "routing_table" | "nat_analysis" | "arp_health" => (4, "ROUTING & NEIGHBORS"),
+        _ => (5, "HOST & SERVICES"),
+    }
+}
+
+pub(crate) fn section_title(key: &str) -> &str {
     match key {
         "overview" => "Overview",
         "adapters" => "Network adapters",
@@ -1178,17 +1521,33 @@ pub(crate) fn sanitize(value: &str) -> String {
     clean
 }
 
+// Convert generated presentation punctuation, keeping non-ASCII device names
+// and complete raw evidence intact. Each replacement occupies one text cell.
+fn ascii_ui(value: &str) -> String {
+    value
+        .chars()
+        .map(|ch| match ch {
+            '·' | '•' => '|',
+            '—' | '–' | '−' => '-',
+            '→' | '⇒' => '>',
+            '←' | '⇐' => '<',
+            '↑' => '^',
+            '↓' => 'v',
+            '“' | '”' => '"',
+            '‘' | '’' => '\'',
+            '…' => '.',
+            '\u{a0}' => ' ',
+            other => other,
+        })
+        .collect()
+}
+
 fn flatten(value: &Value, path: &str, out: &mut Vec<Reading>) {
     match value {
         Value::Null if path.is_empty() => {}
         Value::Object(map) if !map.is_empty() => {
             for (key, value) in map {
-                let name = match key.as_str() {
-                    "sustained_mbps" | "sustainedMbps" => "sustained throughput (Mbps)".into(),
-                    "ceiling_mbps" | "ceilingMbps" => "repeatable ceiling (Mbps)".into(),
-                    "loaded_latency" | "loadedLatency" => "HTTP loaded delay".into(),
-                    _ => key.replace('_', " "),
-                };
+                let name = raw_field_name(key);
                 let path = if path.is_empty() {
                     name
                 } else {
@@ -1218,31 +1577,267 @@ fn flatten(value: &Value, path: &str, out: &mut Vec<Reading>) {
     }
 }
 
+fn value_matches(value: &Value, query: &str) -> bool {
+    raw_value_matches(value, "", query)
+}
+
+fn raw_field_name(key: &str) -> String {
+    match key {
+        "sustained_mbps" | "sustainedMbps" => "sustained throughput (Mbps)".into(),
+        "ceiling_mbps" | "ceilingMbps" => "repeatable ceiling (Mbps)".into(),
+        "loaded_latency" | "loadedLatency" => "HTTP loaded delay".into(),
+        _ => key.replace('_', " "),
+    }
+}
+
+fn raw_value_matches(value: &Value, path: &str, query: &str) -> bool {
+    if sanitize(path).to_lowercase().contains(query) {
+        return true;
+    }
+    match value {
+        Value::Object(map) => map.iter().any(|(key, value)| {
+            let name = raw_field_name(key);
+            let path = if path.is_empty() {
+                name
+            } else {
+                format!("{path} / {name}")
+            };
+            raw_value_matches(value, &path, query)
+        }),
+        Value::Array(items) => items.iter().enumerate().any(|(index, value)| {
+            let path = if path.is_empty() {
+                format!("Entry {}", index + 1)
+            } else {
+                format!("{path} / {}", index + 1)
+            };
+            raw_value_matches(value, &path, query)
+        }),
+        Value::String(value) => sanitize(value).to_lowercase().contains(query),
+        Value::Null => "unavailable".contains(query),
+        other => other.to_string().to_lowercase().contains(query),
+    }
+}
+
 /// Hard-wrap as necessary instead of losing unbroken values in Paragraph's
 /// word wrapper. Offsets are character positions, so resize can retain a
 /// reading anchor independently of its previous wrapped line count.
 fn wrap_readings(readings: &[Reading], width: u16, query: &str) -> Vec<WrappedLine> {
-    let mut lines = Vec::new();
-    let query = query.to_lowercase();
-    for (reading, item) in readings.iter().enumerate() {
-        let matched = !query.is_empty() && item.matches(&query);
-        for (text, offset) in wrap_text(&item.text(), width.max(1) as usize) {
-            lines.push(WrappedLine {
-                text,
-                position: Position { reading, offset },
-                matched,
-            });
+    let starts: Vec<_> = readings
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.kind == ReadingKind::Heading)
+        .map(|(i, _)| i)
+        .collect();
+    if width < 104 || starts.len() < 2 {
+        return wrap_single(readings, width, query, 0);
+    }
+    let mut groups: Vec<_> = starts
+        .iter()
+        .enumerate()
+        .map(|(i, &start)| (start, starts.get(i + 1).copied().unwrap_or(readings.len())))
+        .collect();
+    let mut prefix_end = starts[0];
+    // Warnings always lead across the full width; ordinary measurement groups
+    // can share a row once each column has enough room for complete values.
+    if readings[starts[0]].value == "Needs attention" {
+        prefix_end = groups.remove(0).1;
+    }
+    let mut lines = wrap_single(&readings[..prefix_end], width, query, 0);
+    let column_width = (width as usize - 4) / 2;
+    for pair in groups.chunks(2) {
+        if !lines.is_empty() {
+            lines.push(blank_line(pair[0].0));
         }
-        lines.push(WrappedLine {
-            text: String::new(),
-            position: Position {
-                reading,
-                offset: usize::MAX,
-            },
-            matched: false,
-        });
+        let left = wrap_single(
+            &readings[pair[0].0..pair[0].1],
+            column_width as u16,
+            query,
+            pair[0].0,
+        );
+        if pair.len() == 1 {
+            lines.extend(wrap_single(
+                &readings[pair[0].0..pair[0].1],
+                width,
+                query,
+                pair[0].0,
+            ));
+            continue;
+        }
+        let right = wrap_single(
+            &readings[pair[1].0..pair[1].1],
+            column_width as u16,
+            query,
+            pair[1].0,
+        );
+        let mut left = left.into_iter();
+        let mut right = right.into_iter();
+        loop {
+            let lhs = left.next();
+            let rhs = right.next();
+            if lhs.is_none() && rhs.is_none() {
+                break;
+            }
+            let mut line = lhs.unwrap_or_else(|| blank_line(pair[1].0));
+            if line.text.is_empty() {
+                if let Some(right) = &rhs {
+                    line.position = right.position;
+                }
+            }
+            line.column_width = column_width;
+            line.right = rhs.map(Box::new);
+            lines.push(line);
+        }
     }
     lines
+}
+
+fn blank_line(reading: usize) -> WrappedLine {
+    WrappedLine {
+        text: String::new(),
+        position: Position { reading, offset: 0 },
+        matched: false,
+        kind: ReadingKind::Row,
+        label_width: 0,
+        right: None,
+        column_width: 0,
+    }
+}
+
+fn wrap_single(readings: &[Reading], width: u16, query: &str, base: usize) -> Vec<WrappedLine> {
+    let mut lines = Vec::new();
+    let query = query.to_lowercase();
+    let width = width.max(1) as usize;
+    let label_width = if width >= 48 {
+        readings
+            .iter()
+            .filter(|r| r.kind == ReadingKind::Row && !r.label.is_empty())
+            .map(|r| Span::raw(&r.label).width())
+            .filter(|&w| w <= width / 3)
+            .max()
+            .unwrap_or(0)
+    } else {
+        0
+    };
+    for (reading, item) in readings.iter().enumerate() {
+        let reading = base + reading;
+        let matched = !query.is_empty() && item.matches(&query);
+        if item.kind == ReadingKind::Heading && !lines.is_empty() {
+            lines.push(blank_line(reading));
+        }
+        let cells = Span::raw(&item.label).width();
+        if item.kind == ReadingKind::Row
+            && !item.label.is_empty()
+            && cells <= label_width
+            && label_width > 0
+        {
+            let padding = " ".repeat(label_width - cells);
+            let prefix = format!("{}{padding}  ", item.label);
+            for (index, (value, offset)) in wrap_text(&item.value, width - label_width - 2)
+                .into_iter()
+                .enumerate()
+            {
+                lines.push(WrappedLine {
+                    text: format!(
+                        "{}{value}",
+                        if index == 0 {
+                            prefix.clone()
+                        } else {
+                            " ".repeat(label_width + 2)
+                        }
+                    ),
+                    position: Position {
+                        reading,
+                        offset: if index == 0 {
+                            0
+                        } else {
+                            item.label.chars().count() + 2 + offset
+                        },
+                    },
+                    matched,
+                    kind: item.kind,
+                    label_width: label_width + 2,
+                    right: None,
+                    column_width: 0,
+                });
+            }
+        } else {
+            for (text, offset) in wrap_text(&item.text(), width) {
+                lines.push(WrappedLine {
+                    text,
+                    position: Position { reading, offset },
+                    matched,
+                    kind: item.kind,
+                    label_width: 0,
+                    right: None,
+                    column_width: 0,
+                });
+            }
+        }
+    }
+    lines
+}
+
+fn styled_line(line: &WrappedLine, config: &Config) -> Line<'static> {
+    let fragment = |line: &WrappedLine| {
+        let style = if line.matched {
+            accent(config).add_modifier(Modifier::BOLD | Modifier::REVERSED)
+        } else {
+            match line.kind {
+                ReadingKind::Heading => {
+                    accent(config).add_modifier(Modifier::BOLD | Modifier::UNDERLINED)
+                }
+                ReadingKind::Summary => {
+                    let status = if line.text.starts_with("FAIL ") {
+                        Some(&DiagnosticStatus::Fail)
+                    } else if line.text.starts_with("WARN ") {
+                        Some(&DiagnosticStatus::Warn)
+                    } else if line.text.starts_with("OK ") {
+                        Some(&DiagnosticStatus::Ok)
+                    } else {
+                        None
+                    };
+                    status_style(status, config).add_modifier(Modifier::BOLD)
+                }
+                ReadingKind::Row => Style::default(),
+            }
+        };
+        if line.label_width > 0 && !line.matched {
+            let mut cells = 0;
+            let split = line
+                .text
+                .char_indices()
+                .find_map(|(index, ch)| {
+                    if cells >= line.label_width {
+                        Some(index)
+                    } else {
+                        cells += Span::raw(ch.to_string()).width();
+                        None
+                    }
+                })
+                .unwrap_or(line.text.len());
+            vec![
+                Span::styled(
+                    line.text[..split].to_string(),
+                    Style::default().add_modifier(Modifier::DIM),
+                ),
+                Span::styled(line.text[split..].to_string(), style),
+            ]
+        } else {
+            vec![Span::styled(line.text.clone(), style)]
+        }
+    };
+    let mut spans = fragment(line);
+    if let Some(right) = &line.right {
+        spans.push(Span::raw(
+            " ".repeat(
+                line.column_width
+                    .saturating_sub(Span::raw(&line.text).width())
+                    + 4,
+            ),
+        ));
+        spans.extend(fragment(right));
+    }
+    Line::from(spans)
 }
 
 pub(crate) fn wrap_text(text: &str, width: usize) -> Vec<(String, usize)> {
@@ -1292,6 +1887,25 @@ pub(crate) fn wrap_text(text: &str, width: usize) -> Vec<(String, usize)> {
 }
 
 fn line_at(lines: &[WrappedLine], position: Position) -> usize {
+    // A wide row can carry readings from two groups. Search/resize anchors
+    // refer to the original reading, independent of its visual column.
+    if let Some((index, _)) = lines
+        .iter()
+        .enumerate()
+        .filter_map(|(index, line)| {
+            std::iter::once(line)
+                .chain(line.right.as_deref())
+                .find(|part| {
+                    part.position.reading == position.reading
+                        && part.position.offset <= position.offset
+                        && !part.text.is_empty()
+                })
+                .map(|part| (index, part.position.offset))
+        })
+        .max_by_key(|(_, offset)| *offset)
+    {
+        return index;
+    }
     lines
         .iter()
         .rposition(|line| {

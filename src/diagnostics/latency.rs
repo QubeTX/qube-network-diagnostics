@@ -62,52 +62,45 @@ fn latency_verdict(results: &[LatencyResult]) -> DiagnosticResult {
         .iter()
         .filter(|r| r.probe_evidence != ping::PingEvidence::Complete)
         .count();
+    // Each responding endpoint contributes one average, as in the verdict
+    // thresholds. Missing measurements never contribute a zero.
+    let mut measured = 0;
+    let mut total_ms = 0.0;
+    for avg in results.iter().filter_map(|target| target.avg_ms) {
+        measured += 1;
+        total_ms += avg;
+    }
+    let average = (measured > 0).then(|| total_ms / f64::from(measured));
+    let ping = match average {
+        Some(ms) if ms < 1.0 => "Ping <1 ms avg".to_owned(),
+        Some(ms) => format!("Ping {ms:.0} ms avg"),
+        None => "Ping unavailable".to_owned(),
+    };
+    let coverage = format!("{reachable}/{total} hosts replied");
     if unavailable > 0 || total == 0 {
         return DiagnosticResult::skip(
             "Latency",
-            format!("Probe incomplete: {reachable}/{total} endpoints replied; {unavailable} unavailable"),
+            format!("{ping}; incomplete ({reachable}/{total})"),
         );
     }
-
     if reachable == 0 {
-        return DiagnosticResult::fail("Latency", "All endpoints unreachable");
+        return DiagnosticResult::fail("Latency", "No ping replies from any target");
     }
 
-    if reachable == 1 {
-        if let Some(only) = results.iter().find(|r| r.reachable == Some(true)) {
-            let lat = only
-                .avg_ms
-                .map(|l| format!("{:.0}ms", l))
-                .unwrap_or_else(|| "N/A".to_string());
-            return DiagnosticResult::warn(
-                "Latency",
-                format!(
-                    "Only 1/{} endpoints reachable ({} to {})",
-                    total, lat, only.label
-                ),
-            );
-        }
-    }
-
-    let avg_latency: f64 = results.iter().filter_map(|r| r.avg_ms).sum::<f64>() / reachable as f64;
-
-    if avg_latency > 200.0 {
-        DiagnosticResult::warn(
+    let summary = format!("{ping} ({coverage})");
+    match average {
+        None => DiagnosticResult::skip("Latency", format!("{ping} ({coverage})")),
+        Some(_) if reachable == 1 => DiagnosticResult::warn("Latency", summary),
+        Some(ms) if ms > 200.0 => DiagnosticResult::warn(
             "Latency",
-            format!("High latency (~{:.0}ms avg)", avg_latency),
-        )
-    } else if avg_latency > 100.0 {
-        DiagnosticResult::warn(
+            format!("{ping} - high ({reachable}/{total} hosts)"),
+        ),
+        Some(ms) if ms > 100.0 => DiagnosticResult::warn(
             "Latency",
-            format!("Moderate latency (~{:.0}ms avg)", avg_latency),
-        )
-    } else if reachable < total {
-        DiagnosticResult::warn(
-            "Latency",
-            format!("{}/{} endpoints reachable", reachable, total),
-        )
-    } else {
-        DiagnosticResult::ok("Latency", "Low latency to all endpoints")
+            format!("{ping} - moderate ({reachable}/{total} hosts)"),
+        ),
+        Some(_) if reachable < total => DiagnosticResult::warn("Latency", summary),
+        Some(_) => DiagnosticResult::ok("Latency", summary),
     }
 }
 
@@ -163,7 +156,9 @@ mod tests {
             target("Google DNS", true, Some(12.0)),
             target("OpenDNS", true, Some(15.0)),
         ];
-        assert_eq!(latency_verdict(&results).status, DiagnosticStatus::Ok);
+        let result = latency_verdict(&results);
+        assert_eq!(result.status, DiagnosticStatus::Ok);
+        assert_eq!(result.summary, "Ping 12 ms avg (3/3 hosts replied)");
     }
 
     #[test]
@@ -175,7 +170,7 @@ mod tests {
         ];
         let v = latency_verdict(&results);
         assert_eq!(v.status, DiagnosticStatus::Warn);
-        assert!(v.summary.contains("Moderate"));
+        assert!(v.summary.contains("moderate"));
     }
 
     #[test]
@@ -187,7 +182,7 @@ mod tests {
         ];
         let v = latency_verdict(&results);
         assert_eq!(v.status, DiagnosticStatus::Warn);
-        assert!(v.summary.contains("High"));
+        assert!(v.summary.contains("high"));
     }
 
     /// The dominance regression test: with exactly one reachable target, its
@@ -203,11 +198,11 @@ mod tests {
         let v = latency_verdict(&results);
         assert_eq!(v.status, DiagnosticStatus::Warn);
         assert!(
-            v.summary.contains("Only 1/3"),
+            v.summary.contains("250 ms avg (1/3 hosts replied)"),
             "summary should report partial reachability, got: {}",
             v.summary
         );
-        assert!(!v.summary.contains("High latency"));
+        assert!(!v.summary.contains("high"));
     }
 
     #[test]
@@ -219,7 +214,7 @@ mod tests {
         ];
         let v = latency_verdict(&results);
         assert_eq!(v.status, DiagnosticStatus::Warn);
-        assert!(v.summary.contains("2/3"));
+        assert_eq!(v.summary, "Ping 11 ms avg (2/3 hosts replied)");
     }
 
     #[test]
@@ -250,6 +245,20 @@ mod tests {
             assert_eq!(result.packets_sent, None);
             assert_eq!(latency_verdict(&[result]).status, DiagnosticStatus::Skip);
         }
+    }
+
+    #[test]
+    fn incomplete_probes_preserve_observed_ping_without_inventing_rtt() {
+        let missing = result_from_stats(
+            "192.0.2.2",
+            "missing",
+            &ping::PingStats::unavailable(6, ping::PingEvidence::TimedOut),
+        );
+        let unavailable = latency_verdict(std::slice::from_ref(&missing));
+        assert!(!unavailable.summary.contains("ms"));
+        let partial = latency_verdict(&[target("test", true, Some(0.4)), missing]);
+        assert_eq!(partial.status, DiagnosticStatus::Skip);
+        assert_eq!(partial.summary, "Ping <1 ms avg; incomplete (1/2)");
     }
 
     #[test]
