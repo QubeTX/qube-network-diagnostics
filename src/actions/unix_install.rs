@@ -299,19 +299,7 @@ fn validate_macos_install_receipt(
 #[cfg(target_os = "macos")]
 fn binary_version_matches_sync(path: &Path, name: &str, expected: &str) -> bool {
     path.file_name() == Some(OsStr::new(name))
-        && std::process::Command::new(path)
-            .arg("--version")
-            .output()
-            .is_ok_and(|output| {
-                super::update::validate_installed_output(
-                    name,
-                    expected,
-                    output.status.success(),
-                    output.status.code(),
-                    &output.stdout,
-                )
-                .is_ok()
-            })
+        && super::update::verify_command_version(path, name, expected).is_ok()
 }
 
 pub(crate) fn cargo_dist_receipt_valid(user: &InvokingUser) -> bool {

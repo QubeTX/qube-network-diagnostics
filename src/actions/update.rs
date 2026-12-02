@@ -1775,25 +1775,61 @@ fn canonical_update_executable(exe: &Path) -> PathBuf {
         .unwrap_or_else(|| exe.to_path_buf())
 }
 
-/// Re-exec the newly installed canonical binary with `--version` and return the
-/// parsed version (the last whitespace token of `nd300 X.Y.Z` / `speedqx X.Y.Z`).
-/// `None` if the spawn fails, the process errors, or the output doesn't parse.
+/// A broken installed command must not keep the updater waiting after the
+/// installer has finished. A temporary file also bounds how much output we
+/// read and avoids pipe deadlock or inherited pipe handles.
+#[cfg(any(windows, target_os = "macos"))]
+pub(super) fn verify_command_version(
+    path: &Path,
+    name: &str,
+    expected: &str,
+) -> Result<(), String> {
+    use std::io::{Read, Seek};
+    use std::time::{Duration, Instant};
+    let run = || -> std::io::Result<_> {
+        let mut capture = tempfile::tempfile()?;
+        let mut child = std::process::Command::new(path)
+            .arg("--version")
+            .stdin(std::process::Stdio::null())
+            .stdout(capture.try_clone()?)
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(25))
+                }
+                result => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(result.err().unwrap_or_else(|| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::TimedOut,
+                            "--version exceeded ten seconds",
+                        )
+                    }));
+                }
+            }
+        };
+        capture.rewind()?;
+        let mut stdout = Vec::new();
+        capture.take(4097).read_to_end(&mut stdout)?;
+        Ok((status, stdout))
+    };
+    let (status, stdout) = run().map_err(|err| format!("{}: {err}", path.display()))?;
+    if stdout.len() > 4096 {
+        return Err(format!("{}: excessive --version output", path.display()));
+    }
+    validate_installed_output(name, expected, status.success(), status.code(), &stdout)
+        .map_err(|err| format!("{}: {err}", path.display()))
+}
+
 #[cfg(windows)]
 fn verify_installed_pair(directory: &Path, expected: &str) -> Result<(), String> {
-    for binary in ["nd300", "speedqx"] {
-        let executable = directory.join(format!("{binary}.exe"));
-        let output = Command::new(&executable)
-            .arg("--version")
-            .output()
-            .map_err(|error| format!("Could not verify {}: {error}", executable.display()))?;
-        validate_installed_output(
-            binary,
-            expected,
-            output.status.success(),
-            output.status.code(),
-            &output.stdout,
-        )
-        .map_err(|error| format!("{}: {error}", executable.display()))?;
+    for name in ["nd300", "speedqx"] {
+        verify_command_version(&directory.join(format!("{name}.exe")), name, expected)?;
     }
     Ok(())
 }
@@ -2984,6 +3020,33 @@ mod tests {
         assert!(!post_install_version_ok("3.0.11", "3.1.0"));
         // Empty installed string (e.g. `--version` output failed to parse).
         assert!(!post_install_version_ok("", "3.1.0"));
+    }
+
+    #[cfg(any(windows, target_os = "macos"))]
+    #[test]
+    fn installed_command_verifier_runs_the_requested_path_and_checks_its_status() {
+        let dir = tempfile::tempdir().unwrap();
+        #[cfg(windows)]
+        let (name, script) = (
+            "fixture with spaces.cmd",
+            "@echo off\r\necho nd300 4.0.2\r\nexit /b ",
+        );
+        #[cfg(target_os = "macos")]
+        let (name, script) = (
+            "fixture with spaces",
+            "#!/bin/sh\nprintf 'nd300 4.0.2\\n'\nexit ",
+        );
+        let path = dir.path().join(name);
+        std::fs::write(&path, format!("{script}0\n")).unwrap();
+        #[cfg(target_os = "macos")]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        verify_command_version(&path, "nd300", "4.0.2").unwrap();
+        assert!(verify_command_version(&path, "speedqx", "4.0.2").is_err());
+        std::fs::write(&path, format!("{script}1\n")).unwrap();
+        assert!(verify_command_version(&path, "nd300", "4.0.2").is_err());
     }
 
     #[test]
