@@ -83,6 +83,8 @@ Four first-class Windows installers are attached to every [release](https://gith
 - Each installer has a `.sha256` sidecar; `nd300 update` verifies it before running the downloaded installer (refuse-on-mismatch).
 - The cargo-dist PowerShell installer above remains available and installs into Cargo's bin directory.
 
+For MSI deployments, use a normal installation for a new machine or a major upgrade. Use repair only for the exact MSI product already installed in that user or machine scope. If setup says this version is not installed, run `msiexec /i "package.msi"` with the MSI for the intended edition, omitting `REINSTALL` and `REINSTALLMODE`.
+
 **One install at a time — automatic, scope-safe consolidation.** A fresh MSI/EXE
 proves and uninstalls a conflicting registered ND300 format in the same per-user
 or per-machine scope without shell-expanding registry commands. Windows Installer

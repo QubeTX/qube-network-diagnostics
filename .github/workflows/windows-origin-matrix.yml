@@ -181,7 +181,7 @@ jobs:
       fail-fast: false
       matrix:
         origin: [msi-global, msi-corporate]
-        case: [fresh, upgrade-closed, upgrade-open, repair-closed, repair-open]
+        case: [fresh, upgrade-closed, upgrade-open, repair-closed, repair-open, repair-absent]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -196,7 +196,7 @@ jobs:
           & scripts/windows-origin-matrix.ps1 `
             -Scenario timing -TimingCase '${{ matrix.case }}' `
             -Origin '${{ matrix.origin }}' -Mode candidate `
-            -BaselineVersion '${{ needs.build-candidate.outputs.version == '4.0.2' && '4.0.1' || '4.0.2' }}' `
+            -BaselineVersion '${{ needs.build-candidate.outputs.version == '4.1.2' && '4.0.2' || '4.1.2' }}' `
             -ExpectedVersion '${{ needs.build-candidate.outputs.version }}' `
             -RepoRoot $env:GITHUB_WORKSPACE `
             -CandidateDir (Join-Path $env:RUNNER_TEMP 'nd300-candidate') `

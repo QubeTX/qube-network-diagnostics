@@ -7,6 +7,10 @@ For the technical version with versions, file paths, and PR links, see [CHANGELO
 ---
 
 
+## December 3, 2026 — Windows installer repair
+
+- If a Windows deployment tries to repair a copy that hasn't been installed, setup now explains how to install it. Previously, setup could stop with an unexpected error and a number.
+
 ## December 2, 2026 — Technician shortcuts, reading guides and Windows updates
 
 - The report now shows when you can inspect the underlying measurements or print the finished report to your terminal. Either uppercase or lowercase works for those shortcuts.
