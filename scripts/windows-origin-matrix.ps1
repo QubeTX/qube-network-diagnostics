@@ -22,7 +22,7 @@ param(
     [ValidateSet('lifecycle', 'takeover', 'refusal', 'timing')]
     [string]$Scenario = 'lifecycle',
 
-    [ValidateSet('fresh', 'upgrade-closed', 'upgrade-open', 'repair-closed', 'repair-open')]
+    [ValidateSet('fresh', 'upgrade-closed', 'upgrade-open', 'repair-closed', 'repair-open', 'repair-absent')]
     [string]$TimingCase = 'fresh',
 
     [ValidateSet('msi-global', 'msi-corporate', 'exe-global', 'exe-corporate', 'cargo')]
@@ -787,6 +787,31 @@ if ($Scenario -eq 'timing') {
     $timingRoot = Join-Path $env:RUNNER_TEMP "nd300-custom-$Origin-$TimingCase"
     $installBin = Join-Path $timingRoot 'bin'
     $installedNd300 = Join-Path $installBin 'nd300.exe'
+    if ($TimingCase -eq 'repair-absent') {
+        if (@(Get-ArpRecords).Count -or (Get-Marker) -or (Test-Path -LiteralPath $timingRoot)) {
+            throw 'Absent-repair test requires a clean machine'
+        }
+        $userPathBefore = [Environment]::GetEnvironmentVariable('Path', 'User')
+        $machinePathBefore = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+        $log = New-MsiLogPath "$Origin-repair-absent"
+        $result = Invoke-Captured 'msiexec.exe' @(
+            '/i', $candidateAsset, '/qn', '/norestart', '/l*v!', $log,
+            'REINSTALL=ALL', 'REINSTALLMODE=amus', "APPLICATIONFOLDER=$timingRoot"
+        ) 'Repair an absent product'
+        $trace = Get-Content -LiteralPath $log -Raw
+        if ($result.ExitCode -ne 1603 -or
+            $trace -notmatch 'This version of ND-300 is not installed' -or
+            $trace -match '(?im)Error 2753|^Action start [^\r\n]*: (InstallInitialize|TakeOverRegisteredChannels)\.') {
+            throw "Absent repair did not stop at the launch condition (exit $($result.ExitCode)). See $log"
+        }
+        if (@(Get-ArpRecords).Count -or (Get-Marker) -or (Test-Path -LiteralPath $timingRoot) -or
+            ([Environment]::GetEnvironmentVariable('Path', 'User') -cne $userPathBefore) -or
+            ([Environment]::GetEnvironmentVariable('Path', 'Machine') -cne $machinePathBefore)) {
+            throw 'Absent repair changed install state'
+        }
+        Write-Host "PASS: $Origin rejected repair before installation. Log: $log"
+        exit 0
+    }
     $images = @()
     try {
         if ($TimingCase.StartsWith('upgrade')) {
@@ -796,6 +821,10 @@ if ($Scenario -eq 'timing') {
         } elseif ($TimingCase.StartsWith('repair')) {
             Install-Artifact $candidateAsset 'Timing: install candidate before repair' -InstallLocation $timingRoot
             Assert-InstallState $ExpectedVersion $Origin $installBin
+            if ($TimingCase -eq 'repair-closed') {
+                # Prove repair actually restores a missing installed file.
+                Remove-Item -LiteralPath (Join-Path $installBin 'speedqx.exe')
+            }
         }
         if ($TimingCase.EndsWith('-open')) {
             foreach ($name in @('nd300.exe', 'speedqx.exe')) {

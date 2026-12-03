@@ -84,7 +84,7 @@ class WorkflowScopeTests(unittest.TestCase):
         timings = data["jobs"]["msi-action-timings"]
         self.assertEqual(timings["strategy"]["matrix"], {
             "origin": ["msi-global", "msi-corporate"],
-            "case": ["fresh", "upgrade-closed", "upgrade-open", "repair-closed", "repair-open"],
+            "case": ["fresh", "upgrade-closed", "upgrade-open", "repair-closed", "repair-open", "repair-absent"],
         })
 
 

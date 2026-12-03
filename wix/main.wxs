@@ -78,6 +78,10 @@
             SummaryCodepage='1252'
             />
 
+        <Condition Message='This version of ND-300 is not installed. Run this MSI as a normal installation before requesting a repair.'>
+            Installed OR NOT REINSTALL
+        </Condition>
+
         <MajorUpgrade
             Schedule='afterInstallExecute'
             DowngradeErrorMessage='A newer version of [ProductName] is already installed. Setup will now exit.'/>
@@ -337,36 +341,39 @@
             Impersonate='yes'
             Return='ignore'/>
 
+        <!-- CostFinalize determines whether binary0 will be installed locally (3).
+             On uninstall, use the installed state because a shared component may
+             remain in place during a major upgrade. -->
         <InstallExecuteSequence>
             <!-- After InstallFiles (so exe0 is on disk), before InstallFinalize. -->
             <Custom Action='TakeOverRegisteredChannels' Before='InstallInitialize'>
-                <![CDATA[NOT Installed]]>
+                <![CDATA[NOT Installed AND $binary0=3]]>
             </Custom>
             <?ifdef ND300_ROLLBACK_TEST?>
             <Custom Action='ForceRunningImageRollbackTest' After='InstallFiles'>
-                <![CDATA[NOT Installed]]>
+                <![CDATA[NOT Installed AND $binary0=3]]>
             </Custom>
             <?endif?>
             <Custom Action='CleanCargoCopy' Before='InstallFinalize'>
-                <![CDATA[NOT Installed AND CLEANCARGO="1"]]>
+                <![CDATA[NOT Installed AND $binary0=3 AND CLEANCARGO="1"]]>
             </Custom>
             <Custom Action='CleanOtherEdition' After='CleanCargoCopy'>
-                <![CDATA[NOT Installed AND CLEANOTHEREDITION="1"]]>
+                <![CDATA[NOT Installed AND $binary0=3 AND CLEANOTHEREDITION="1"]]>
             </Custom>
             <Custom Action='ClearInstallSourceMarker' Before='RemoveFiles'>
-                <![CDATA[REMOVE="ALL"]]>
+                <![CDATA[REMOVE~="ALL" AND ?binary0=3]]>
             </Custom>
             <!-- Commit actions are authored inside the execution sequence but run
                  only after InstallFinalize succeeds. Retired images therefore stay
                  available as rollback material for the entire transaction. -->
             <Custom Action='CleanRetiredUpdate' Before='RepairLegacyGlobalPath'>
-                <![CDATA[NOT Installed]]>
+                <![CDATA[NOT Installed AND $binary0=3]]>
             </Custom>
             <Custom Action='RepairLegacyGlobalPath' Before='WriteInstallSourceMarker'>
-                <![CDATA[NOT Installed]]>
+                <![CDATA[NOT Installed AND $binary0=3]]>
             </Custom>
             <Custom Action='WriteInstallSourceMarker' Before='CleanCargoCopy'>
-                <![CDATA[NOT Installed]]>
+                <![CDATA[NOT Installed AND $binary0=3]]>
             </Custom>
         </InstallExecuteSequence>
 
