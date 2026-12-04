@@ -2,6 +2,7 @@
 //! create their directory with a protected DACL before Windows Installer opens
 //! a file. Never upload them or prune anything outside our exact file allowlist.
 
+use super::{MSI_CORPORATE_ASSET, MSI_GLOBAL_ASSET};
 use std::ffi::c_void;
 use std::io;
 use std::os::windows::ffi::OsStrExt;
@@ -121,18 +122,25 @@ fn create_private_directory(path: &Path) -> io::Result<()> {
 }
 
 pub(super) struct InstallerLog {
+    asset: &'static str,
     directory: PathBuf,
     active_lock: Option<std::fs::File>,
 }
 
 impl InstallerLog {
-    pub(super) fn create() -> io::Result<Self> {
+    pub(super) fn create(asset: &'static str) -> io::Result<Self> {
         let base = std::env::temp_dir();
-        Self::create_in(&base)
+        Self::create_in(&base, asset)
     }
 
-    fn create_in(base: &Path) -> io::Result<Self> {
+    fn create_in(base: &Path, asset: &'static str) -> io::Result<Self> {
         use std::os::windows::fs::OpenOptionsExt;
+        if !matches!(asset, MSI_GLOBAL_ASSET | MSI_CORPORATE_ASSET) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "unknown MSI asset",
+            ));
+        }
         prune(base, SystemTime::now());
         let directory = base.join(format!("{PREFIX}{:032x}", rand::random::<u128>()));
         create_private_directory(&directory)?;
@@ -142,6 +150,7 @@ impl InstallerLog {
             .share_mode(0)
             .open(directory.join("active.lock"))?;
         Ok(Self {
+            asset,
             directory,
             active_lock: Some(active_lock),
         })
@@ -152,7 +161,8 @@ impl InstallerLog {
     }
 
     pub(super) fn installer_path(&self) -> PathBuf {
-        self.directory.join("installer.msi")
+        // Secure Repair records the source filename and needs the same name on later repairs.
+        self.directory.join(self.asset)
     }
 
     pub(super) fn record(&self, elapsed: Duration, exit_code: Option<i32>, interrupted: bool) {
@@ -219,7 +229,14 @@ fn prune(base: &Path, now: SystemTime) {
             Err(_) => continue,
         };
         drop(lock);
-        for filename in ["actions.log", "timing.json", "installer.msi", "active.lock"] {
+        for filename in [
+            "actions.log",
+            "timing.json",
+            "installer.msi",
+            MSI_GLOBAL_ASSET,
+            MSI_CORPORATE_ASSET,
+            "active.lock",
+        ] {
             let _ = std::fs::remove_file(directory.join(filename));
         }
         let _ = std::fs::remove_dir(directory);
@@ -242,8 +259,17 @@ mod tests {
         let base =
             std::env::temp_dir().join(format!("nd300-log-test-{:032x}", rand::random::<u128>()));
         std::fs::create_dir(&base).unwrap();
-        let first = InstallerLog::create_in(&base).unwrap();
-        let second = InstallerLog::create_in(&base).unwrap();
+        let first = InstallerLog::create_in(&base, MSI_GLOBAL_ASSET).unwrap();
+        let second = InstallerLog::create_in(&base, MSI_CORPORATE_ASSET).unwrap();
+        assert_eq!(
+            first.installer_path(),
+            first.directory.join(MSI_GLOBAL_ASSET)
+        );
+        assert_eq!(
+            second.installer_path(),
+            second.directory.join(MSI_CORPORATE_ASSET)
+        );
+        assert!(InstallerLog::create_in(&base, "../unexpected.msi").is_err());
         assert_ne!(first.directory, second.directory);
         first.record(Duration::from_secs(11), Some(1602), true);
         assert!(first.directory.join("timing.json").is_file());
@@ -275,7 +301,7 @@ mod tests {
             rand::random::<u128>()
         ));
         std::fs::create_dir(&base).unwrap();
-        let session = InstallerLog::create_in(&base).unwrap();
+        let session = InstallerLog::create_in(&base, MSI_GLOBAL_ASSET).unwrap();
         let path = session.directory.to_string_lossy().replace('\'', "''");
         let script = format!(
             "$a=Get-Acl -LiteralPath '{path}'; $allowed=@([Security.Principal.WindowsIdentity]::GetCurrent().User.Value,'S-1-5-18','S-1-5-32-544'); $rules=@($a.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])); if(-not $a.AreAccessRulesProtected -or $rules.Count -ne 3 -or @($rules | Where-Object {{$_.IdentityReference.Value -notin $allowed}}).Count -ne 0){{exit 1}}"

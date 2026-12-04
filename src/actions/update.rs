@@ -993,16 +993,8 @@ async fn try_strategy(strategy: UpdateStrategy, latest: &str) -> Result<(), Stra
         #[cfg(target_os = "macos")]
         UpdateStrategy::MacPackage => try_macos_package(latest).await,
         UpdateStrategy::InstallerPowerShell => try_installer_powershell(latest),
-        UpdateStrategy::MsiGlobal => {
-            try_msi_install(&exact_release_asset_url(latest, MSI_GLOBAL_ASSET)?, latest).await
-        }
-        UpdateStrategy::MsiCorporate => {
-            try_msi_install(
-                &exact_release_asset_url(latest, MSI_CORPORATE_ASSET)?,
-                latest,
-            )
-            .await
-        }
+        UpdateStrategy::MsiGlobal => try_msi_install(MSI_GLOBAL_ASSET, latest).await,
+        UpdateStrategy::MsiCorporate => try_msi_install(MSI_CORPORATE_ASSET, latest).await,
         UpdateStrategy::ExeGlobal => {
             try_exe_install(&exact_release_asset_url(latest, EXE_GLOBAL_ASSET)?, latest)
         }
@@ -1924,8 +1916,9 @@ fn set_msi_install_folder(
 /// before replacement. If Windows Installer still returns 3010, we surface it
 /// without claiming a fully finalized update.
 #[cfg(windows)]
-async fn try_msi_install(url: &str, latest: &str) -> Result<(), StrategyError> {
-    let evidence = update_log::InstallerLog::create().map_err(|error| {
+async fn try_msi_install(asset: &'static str, latest: &str) -> Result<(), StrategyError> {
+    let url = exact_release_asset_url(latest, asset)?;
+    let evidence = update_log::InstallerLog::create(asset).map_err(|error| {
         StrategyError::Preflight(format!(
             "Could not create a private MSI log directory: {error}"
         ))
@@ -1935,10 +1928,10 @@ async fn try_msi_install(url: &str, latest: &str) -> Result<(), StrategyError> {
 
     let result = async {
         eprintln!("  Downloading MSI installer...");
-        download_to_file(url, &temp_path)
+        download_to_file(&url, &temp_path)
             .map_err(|e| StrategyError::Runtime(format!("Download failed: {}", e)))?;
 
-        verify_checksum(&temp_path, url).map_err(StrategyError::Runtime)?;
+        verify_checksum(&temp_path, &url).map_err(StrategyError::Runtime)?;
 
         eprintln!("  Launching Windows Installer...");
         // Basic UI retains Cancel, unlike /passive which hides that button.
@@ -2057,7 +2050,7 @@ fn try_exe_install(url: &str, latest: &str) -> Result<(), StrategyError> {
 }
 
 #[cfg(not(windows))]
-async fn try_msi_install(_url: &str, _latest: &str) -> Result<(), StrategyError> {
+async fn try_msi_install(_asset: &'static str, _latest: &str) -> Result<(), StrategyError> {
     Err(StrategyError::Preflight(
         "MSI installer is Windows-only".into(),
     ))

@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.1.4] - 2026-12-03
+
+### Fixed
+
+- A Corporate MSI major upgrade now keeps a verified custom installation folder when an older updater omits the destination. Setup asks for the existing folder if it cannot verify ownership.
+- Both Windows MSI updaters stage the package under its published filename. Windows Secure Repair can then use a fresh download of that release after the temporary source has been removed.
+
 ## [4.1.3] - 2026-12-03
 
 ### Fixed

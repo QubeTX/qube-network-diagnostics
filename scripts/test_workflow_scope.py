@@ -85,6 +85,7 @@ class WorkflowScopeTests(unittest.TestCase):
         self.assertEqual(timings["strategy"]["matrix"], {
             "origin": ["msi-global", "msi-corporate"],
             "case": ["fresh", "upgrade-closed", "upgrade-open", "repair-closed", "repair-open", "repair-absent"],
+            "include": [{"origin": "msi-corporate", "case": "upgrade-legacy-open", "baseline": "3.4.0"}],
         })
 
 

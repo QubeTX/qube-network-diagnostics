@@ -494,6 +494,8 @@ exactly 32 release assets.
 
 ## Windows Installer Matrix + Installer-Aware Self-Update (v3.1.0+)
 
+The Corporate MSI handles older updaters that omit `APPLICATIONFOLDER`. Before directory costing, it checks the related Corporate product's registered install location against Windows Installer's executable component path. An explicit destination takes precedence. Keep this component identity stable across updates.
+
 ND-300 ships **four first-class Windows installers**, each packaging **both** `nd300.exe` and `speedqx.exe`:
 
 | Edition | Format | Source file | Scope | PATH | Install dir | Marker value |
