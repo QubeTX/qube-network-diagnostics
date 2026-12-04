@@ -819,7 +819,13 @@ if ($Scenario -eq 'timing') {
             Install-Artifact $baselineAsset 'Timing: install baseline in custom location' -InstallLocation $timingRoot
             Assert-InstallState $BaselineVersion $Origin $installBin
         } elseif ($TimingCase.StartsWith('repair')) {
-            Install-Artifact $candidateAsset 'Timing: install candidate before repair' -InstallLocation $timingRoot
+            # An updater removes its temporary MSI. Repair must accept a fresh
+            # download in a different directory with the public asset name.
+            $stage = New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP ([guid]::NewGuid()))
+            $sourceMsi = Join-Path $stage.FullName (Get-AssetName $Origin)
+            Copy-Item -LiteralPath $candidateAsset -Destination $sourceMsi
+            Install-Artifact $sourceMsi 'Timing: install candidate before repair' -InstallLocation $timingRoot
+            Remove-Item -LiteralPath $sourceMsi
             Assert-InstallState $ExpectedVersion $Origin $installBin
             if ($TimingCase -eq 'repair-closed') {
                 # Prove repair actually restores a missing installed file.

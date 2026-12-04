@@ -635,6 +635,8 @@ If the 3.4.0 Corporate updater says the installer succeeded but still reports 3.
 
 For a managed location, use the `bin` directory under the Corporate MSI's registered install folder. If that pair is current, point the shortcut or PATH entry at that directory. Starting with 4.1.4, the Corporate MSI verifies and reuses the registered folder even when the old updater omits it.
 
+Windows remembers the MSI filename used during installation. Updates launched by ND-300 4.1.4 and later use the published filename. If a same-version repair after an older update logs error 1316, give a copy of the checksum-verified MSI for that exact edition and version the source filename shown in the log, then run the repair from that copy.
+
 If you installed via one of the four first-class Windows installers (MSI/EXE × Global/Corporate — see [Installation](#windows-installers-msi--exe-global--corporate)), `nd300 update` matches the running executable to its normalized HKCU/HKLM Add/Remove Programs record and downloads the **matching** installer for an in-place upgrade — rather than switching you to a different installer/format. The `HKCU\Software\ND300\InstallSource` marker and known install path are fallbacks, not unconditional authority. A binary in `.cargo\bin`, or a single proven registered owner, overrides a contradictory stale marker.
 
 Standalone Windows updates run the exact-release installer script through native
