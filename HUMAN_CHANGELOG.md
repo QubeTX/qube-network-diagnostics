@@ -7,6 +7,10 @@ For the technical version with versions, file paths, and PR links, see [CHANGELO
 ---
 
 
+## December 3, 2026 — Corporate Windows upgrades
+
+- If your IT team installed ND-300 in a custom folder, updating from an older version keeps both commands there. Setup asks for the folder if it cannot confirm where the existing copy belongs.
+
 ## December 3, 2026 — Windows installer repair
 
 - If a Windows deployment tries to repair a copy that hasn't been installed, setup now explains how to install it. Previously, setup could stop with an unexpected error and a number.

@@ -14,6 +14,8 @@
 
 ## Active
 
+- [ ] **Preserve the registered Corporate MSI upgrade folder** - reproduce the 3.4.0 report and verify older updaters, release and workstation (owner codex) #msifolder
+
 - [ ] **Fix MSI error 2753** - verify both installer editions and deploy the patch to the workstation (owner codex) #msi2753
 
 - [ ] **Compare live SpeedQX with Ookla and assess measurement accuracy** - alternating browser trials, inspect both measurement contracts, retain limits and correct demonstrated flaws (owner codex) #sqcmp

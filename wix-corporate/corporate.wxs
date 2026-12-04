@@ -51,6 +51,9 @@
 
 <Wix xmlns='http://schemas.microsoft.com/wix/2006/wi'>
 
+    <!-- Windows Installer component identity shipped by the Corporate MSI. -->
+    <?define CorporateNd300Component = "{3ED23C1F-1C71-523F-8099-8B4884C9F29C}" ?>
+
     <Product
         Id='*'
         Name='nd300 (Corporate Edition)'
@@ -89,6 +92,28 @@
              that transactional rename can release the canonical path. -->
         <!-- Carry the chosen install directory into an elevated MSI transaction. -->
         <Property Id='APPLICATIONFOLDER' Secure='yes'/>
+        <!-- Older Corporate updaters pass no install directory. Only reuse an ARP
+             location when it agrees with the Corporate MSI executable component.
+             Windows Installer resolves these before it costs the new directory. -->
+        <Property Id='PREVIOUSCORPORATEROOT'>
+            <RegistrySearch Id='CorporateUserLocation' Root='HKCU' Win64='yes'
+                Key='Software\Microsoft\Windows\CurrentVersion\Uninstall\[WIX_UPGRADE_DETECTED]' Name='InstallLocation' Type='directory'/>
+            <RegistrySearch Id='CorporateMachineLocation' Root='HKLM' Win64='yes'
+                Key='Software\Microsoft\Windows\CurrentVersion\Uninstall\[WIX_UPGRADE_DETECTED]' Name='InstallLocation' Type='directory'/>
+        </Property>
+        <Property Id='PREVIOUSCORPORATEEXE'>
+            <ComponentSearch Id='CorporateExecutable' Guid='$(var.CorporateNd300Component)' Type='file'>
+                <FileSearch Id='CorporateExecutableFile' Name='nd300.exe'/>
+            </ComponentSearch>
+        </Property>
+        <SetProperty Id='ExpectedCorporateExe' Value='[PREVIOUSCORPORATEROOT]bin\nd300.exe'
+            After='AppSearch' Sequence='both'>WIX_UPGRADE_DETECTED AND PREVIOUSCORPORATEROOT</SetProperty>
+        <SetProperty Id='APPLICATIONFOLDER' Action='KeepCorporateUpgradeFolder' Value='[PREVIOUSCORPORATEROOT]'
+            After='SetExpectedCorporateExe' Sequence='both'>
+            NOT APPLICATIONFOLDER AND WIX_UPGRADE_DETECTED AND ExpectedCorporateExe AND ExpectedCorporateExe ~= PREVIOUSCORPORATEEXE
+        </SetProperty>
+        <CustomAction Id='RequestCorporateUpgradeFolder'
+            Error='Setup could not verify the existing Corporate installation folder. Run setup with APPLICATIONFOLDER set to the registered installation folder.'/>
         <Property Id='MSIRESTARTMANAGERCONTROL' Value='Disable'/>
 
         <Media Id='1' Cabinet='media1.cab' EmbedCab='yes' DiskPrompt='CD-ROM #1'/>
@@ -121,7 +146,7 @@
                                     Action='set'
                                     System='no'/>
                             </Component>
-                            <Component Id='binary0' Guid='*'>
+                            <Component Id='binary0' Guid='$(var.CorporateNd300Component)'>
                                 <CopyFile
                                     Id='RetireRunningNd300'
                                     Delete='yes'
@@ -241,6 +266,9 @@
              On uninstall, use the installed state because a shared component may
              remain in place during a major upgrade. -->
         <InstallExecuteSequence>
+            <Custom Action='RequestCorporateUpgradeFolder' After='KeepCorporateUpgradeFolder'>
+                NOT Installed AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER
+            </Custom>
             <Custom Action='TakeOverRegisteredChannels' Before='InstallInitialize'>
                 <![CDATA[NOT Installed AND $binary0=3]]>
             </Custom>
@@ -267,6 +295,12 @@
                 <![CDATA[NOT Installed AND $binary0=3]]>
             </Custom>
         </InstallExecuteSequence>
+
+        <InstallUISequence>
+            <Custom Action='RequestCorporateUpgradeFolder' After='KeepCorporateUpgradeFolder'>
+                NOT Installed AND WIX_UPGRADE_DETECTED AND NOT APPLICATIONFOLDER
+            </Custom>
+        </InstallUISequence>
 
         <UI>
             <UIRef Id='WixUI_FeatureTree'/>

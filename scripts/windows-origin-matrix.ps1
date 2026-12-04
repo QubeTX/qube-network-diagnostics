@@ -22,7 +22,7 @@ param(
     [ValidateSet('lifecycle', 'takeover', 'refusal', 'timing')]
     [string]$Scenario = 'lifecycle',
 
-    [ValidateSet('fresh', 'upgrade-closed', 'upgrade-open', 'repair-closed', 'repair-open', 'repair-absent')]
+    [ValidateSet('fresh', 'upgrade-closed', 'upgrade-open', 'upgrade-legacy-open', 'repair-closed', 'repair-open', 'repair-absent')]
     [string]$TimingCase = 'fresh',
 
     [ValidateSet('msi-global', 'msi-corporate', 'exe-global', 'exe-corporate', 'cargo')]
@@ -831,8 +831,22 @@ if ($Scenario -eq 'timing') {
                 $images += Start-SuspendedInstalledImage (Join-Path $installBin $name)
             }
         }
-        Install-Artifact $candidateAsset "Timing: $Origin $TimingCase" -InstallLocation $timingRoot -Repair:($TimingCase.StartsWith('repair'))
+        # The published 3.4.0 updater supplies no APPLICATIONFOLDER to msiexec.
+        $requestedRoot = if ($TimingCase -ne 'upgrade-legacy-open') { $timingRoot }
+        Install-Artifact $candidateAsset "Timing: $Origin $TimingCase" -InstallLocation $requestedRoot -Repair:($TimingCase.StartsWith('repair'))
         Assert-InstallState $ExpectedVersion $Origin $installBin
+        if ($TimingCase -eq 'upgrade-legacy-open') {
+            $record = @(Get-ArpRecords)[0]
+            if ((Normalize-PathText $record.InstallLocation) -ne (Normalize-PathText $timingRoot) -or
+                $record.DisplayVersion -ne $ExpectedVersion) {
+                throw 'The upgraded Corporate MSI registration does not match the managed folder and version'
+            }
+            foreach ($name in @('nd300.exe', 'speedqx.exe')) {
+                if (Test-Path -LiteralPath (Join-Path (Get-InstallBin $Origin) $name)) {
+                    throw "Implicit Corporate upgrade also installed $name in the default folder"
+                }
+            }
+        }
         foreach ($image in $images) {
             if (-not $image.IsAlive) { throw 'MSI terminated an open package binary during the measured transaction' }
         }
@@ -1153,7 +1167,9 @@ try {
                 $updatePayload.update_available -ne $true -or
                 $updatePayload.current_version -ne $BaselineVersion -or
                 $updatePayload.latest_version -ne $ExpectedVersion -or
-                $updatePayload.requires_user_action -ne $false) {
+                (([version]$BaselineVersion -ge [version]'3.7.0' -or
+                  $updatePayload.PSObject.Properties['requires_user_action']) -and
+                 (Get-PropertyValue $updatePayload 'requires_user_action') -ne $false)) {
                 throw "Public updater success payload was incomplete or inconsistent: $($result.StdOut)"
             }
         }
