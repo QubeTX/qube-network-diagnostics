@@ -98,6 +98,10 @@ for name in nd300 speedqx; do
         file "$binary" >&2
         exit 1
     fi
+    if ! otool -L "$binary" | macos_dependencies_are_system_only; then
+        echo "Could not verify system-only dependencies for ${target}/${name}" >&2
+        exit 1
+    fi
     version_output=$("$binary" --version)
     if [[ $version_output != "$name $version" ]]; then
         echo "wrong packaged version for ${name}; expected ${version}" >&2

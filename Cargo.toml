@@ -1,6 +1,6 @@
 [package]
 name = "nd300"
-version = "4.1.4"
+version = "4.1.5"
 edition = "2021"
 authors = ["Emmett S <hey@emmetts.dev>"]
 description = "Cross-platform network diagnostic tool"
@@ -93,9 +93,13 @@ libc = "0.2"
 signal-hook = "0.3"
 # Native, allowlisted extraction of verified cargo-dist `.tar.xz` archives.
 tar = "0.4"
+
+[target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 xz2 = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+# Ship both macOS commands independently of the build host's Homebrew XZ.
+xz2 = { version = "0.1", features = ["static"] }
 # Pin the embedded Developer ID leaf certificate used by signed release CLIs.
 sha1 = "0.10"
 

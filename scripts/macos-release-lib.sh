@@ -38,3 +38,14 @@ macos_build_info_has_deployment_floor() {
         }
     '
 }
+
+# Thin CLI archives ship no private dylibs. Only the two macOS system
+# locations are valid install-name prefixes in otool -L output.
+macos_dependencies_are_system_only() {
+    awk '
+        NR == 1 && /:$/ { header = 1; next }
+        /^[[:space:]]+\/(usr\/lib|System\/Library)\/.* \(compatibility version / { deps++; next }
+        { print "Unexpected Mach-O dependency line: " $0 > "/dev/stderr"; bad = 1 }
+        END { exit !(header && deps && !bad) }
+    '
+}

@@ -14,6 +14,8 @@
 
 ## Active
 
+- [ ] **Fix macOS startup without Homebrew XZ** - verify both release architectures and deliver the corrected installer (owner codex) #macxz
+
 - [ ] **Preserve the registered Corporate MSI upgrade folder** - reproduce the 3.4.0 report and verify older updaters, release and workstation (owner codex) #msifolder
 
 - [ ] **Fix MSI error 2753** - verify both installer editions and deploy the patch to the workstation (owner codex) #msi2753

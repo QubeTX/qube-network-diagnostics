@@ -35,7 +35,8 @@ curl --proto '=https' --tlsv1.2 -LsSf https://github.com/QubeTX/qube-network-dia
 
 This versionless entrypoint installs the managed-archive channel and future CLI
 updates preserve it. It installs both commands without requiring Cargo or a
-platform installer.
+platform installer. If a macOS install of 4.1.4 reported a missing
+`liblzma.5.dylib`, rerun the shell installer to replace both binaries.
 
 ### macOS native installer option (universal PKG)
 

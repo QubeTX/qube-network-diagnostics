@@ -183,6 +183,8 @@ success causes a publisher no-op before Rust or credential access and cannot
 qualify a tag. Keep the nine-job exact-SHA Apple qualification strict, with no
 ancestor substitution. See `docs/docs-only-ci.md` for policy and evidence.
 
+Both macOS binaries statically link the archive decoder. Check their Mach-O dependencies before executing the packaged pair on either architecture, since a build runner may supply libraries absent on users' Macs.
+
 ### Standard release workflow (run when shipping) — tag-push, consistent with TR-300
 
 Triggers in user prompts: "release", "ship it", "deploy", "tag the release", "push it out", "make this live", "cut a release", "go for it" (after change discussion).
