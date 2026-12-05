@@ -14,8 +14,6 @@
 
 ## Active
 
-- [ ] **Fix macOS startup without Homebrew XZ** - verify both release architectures and deliver the corrected installer (owner codex) #macxz
-
 - [ ] **Preserve the registered Corporate MSI upgrade folder** - reproduce the 3.4.0 report and verify older updaters, release and workstation (owner codex) #msifolder
 
 - [ ] **Fix MSI error 2753** - verify both installer editions and deploy the patch to the workstation (owner codex) #msi2753
@@ -26,6 +24,7 @@
   - [x] Record evidence and justified conclusions without claiming unproven comparative accuracy
 
 ## Done
+- [x] **Fix macOS startup without Homebrew XZ** - 4.1.5 Mac archives and native launches verified, all 32 assets published, and installation guide deployed (owner codex) (done 2026-12-05) #macxz
 - [x] **Ship technician shortcut and reading-guide fixes** - make available actions visible, package the Unix guide, and verify the public release and workstation upgrade (owner codex) (done 2026-12-03) #key412
 - [x] **Fix Windows MSI self-updates from paths with spaces** - publish verified MSI property quoting; direct recovery documented for affected clients (owner codex) (done 2026-12-02) #msiarg
 - [x] **Make network readings scannable** - measured ping, grouped technician findings and optional interpretation guides (owner codex) (done 2026-12-01) #scanui
