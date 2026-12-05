@@ -7,6 +7,10 @@ For the technical version with versions, file paths, and PR links, see [CHANGELO
 ---
 
 
+## December 5, 2026 — Mac installation
+
+- Fixed a startup failure on Macs without Homebrew XZ. Running the shell installer again replaces both affected commands.
+
 ## December 3, 2026 — Corporate Windows upgrades
 
 - If your IT team installed ND-300 in a custom folder, updating from an older version keeps both commands there. Setup asks for the folder if it cannot confirm where the existing copy belongs.

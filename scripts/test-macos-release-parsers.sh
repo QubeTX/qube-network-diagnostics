@@ -68,4 +68,17 @@ Load command 9
      uuid 00000000-0000-0000-0000-000000000000
 EOF
 
+system_dep=$'\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1351.0.0)'
+printf '%s\n' 'nd300:' "$system_dep" | macos_dependencies_are_system_only
+for prefix in /opt/homebrew/opt/xz /usr/local/opt/xz @rpath; do
+    if printf '%s\n' 'nd300:' "$system_dep" "    $prefix/lib/liblzma.5.dylib (compatibility version 8.0.0, current version 8.0.0)" | macos_dependencies_are_system_only; then
+        echo "Accepted external dependency under $prefix" >&2
+        exit 1
+    fi
+done
+if printf '%s\n' 'nd300:' | macos_dependencies_are_system_only; then
+    echo "Accepted empty dependency list" >&2
+    exit 1
+fi
+
 echo "macOS release metadata parser fixtures passed."
