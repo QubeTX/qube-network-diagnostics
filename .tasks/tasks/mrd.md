@@ -13,13 +13,14 @@ Adds confidence in macOS 26 live output without mutating network state. It does 
 Output matches actual host state, both architectures terminate within caps, sensitive SSIDs remain unavailable, dormant tunnels are not classified as VPNs, and Gatekeeper reports Notarized Developer ID for both binaries.
 
 ## Verification
-- [ ] Native ARM public archive smoke passes
+- [x] Native ARM public archive smoke passes
 - [ ] Rosetta Intel public archive smoke passes
-- [ ] Live topology/presentation matches the physical host
-- [ ] Gatekeeper reports Notarized Developer ID for both binaries
+- [x] Live topology/presentation matches the physical host
+- [x] Gatekeeper reports Notarized Developer ID for both binaries
 
 ## Status
-Deferred P1 at the operator's request; read-only and non-release-blocking.
+Native ARM, live topology and Gatekeeper checks passed on the M6. The local Rosetta Intel check remains open because this Mac has no translation runtime. The release also passed on a native Intel runner.
 
 ## Activity
 - 2026-07-17 10:18 — migrated ND36-010 to Backlog (agent: codex)
+- 2026-12-11 — Verified public v4.2.0 at `2e87c058c9458a2183373728d132fad769eccce3`. Both binaries passed Gatekeeper on the physical M6. Native scans terminated within their caps, and comparisons against 15 OS observations passed. See [physical and release evidence](mac420.md) and the [native Intel release run](https://github.com/QubeTX/qube-network-diagnostics/actions/runs/48722802414). (agent: codex)

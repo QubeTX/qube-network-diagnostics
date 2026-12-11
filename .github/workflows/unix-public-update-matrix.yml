@@ -18,10 +18,9 @@ on:
         type: string
         default: '3.5.2'
       expected_version:
-        description: 'Expected public latest version'
-        required: true
+        description: 'Optional expected public latest version (without v)'
+        required: false
         type: string
-        default: '3.6.3'
 
 permissions:
   contents: read
@@ -31,7 +30,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  public-version:
+    name: Resolve the public update destination
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.latest.outputs.version }}
+    steps:
+      - id: latest
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_VERSION: ${{ inputs.expected_version }}
+        run: |
+          set -euo pipefail
+          tag=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')
+          if [[ ! $tag =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+            echo "::error::Expected a stable public release tag"
+            exit 1
+          fi
+          version=${tag#v}
+          if [[ -n $EXPECTED_VERSION && $EXPECTED_VERSION != "$version" ]]; then
+            echo "::error::The requested version differs from the public latest release"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
   public-update:
+    needs: public-version
     name: ${{ matrix.label }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 35
@@ -93,7 +118,7 @@ jobs:
         env:
           CURRENT_BASELINE_VERSION: ${{ inputs.baseline_version || '3.6.2' }}
           LEGACY_BASELINE_VERSION: ${{ inputs.legacy_baseline_version || '3.5.2' }}
-          EXPECTED_VERSION: ${{ inputs.expected_version || '3.6.3' }}
+          EXPECTED_VERSION: ${{ needs.public-version.outputs.version }}
           BASELINE_KIND: ${{ matrix.baseline_kind }}
           EVIDENCE_DIR: ${{ runner.temp }}/nd300-unix-public-evidence
         run: |
@@ -114,7 +139,7 @@ jobs:
         if: always() && startsWith(matrix.id, 'macos-')
         shell: bash
         env:
-          FIXTURE_VERSION: ${{ inputs.expected_version || '3.6.3' }}
+          FIXTURE_VERSION: ${{ needs.public-version.outputs.version }}
           FIXTURE_TARGET: ${{ matrix.target }}
         run: |
           fixture_root="$RUNNER_TEMP/nd300-signed-trust-fixture"
