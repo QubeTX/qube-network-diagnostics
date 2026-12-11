@@ -62,7 +62,7 @@ pub(super) static GUIDES: &[Guide] = &[
         entries: &[
             ("Outbound test", "ND-300 attempts TCP connections to selected remote services. Open means a connection succeeded to at least one test endpoint. The elapsed time measures the TCP connection, excluding DNS resolution."),
             ("Blocked or untested", "A failed connection can reflect remote policy, routing or filtering along the path. An unresolved hostname can prevent the test entirely. A TCP DNS-port result describes TCP, even though many DNS queries use UDP."),
-            ("Listeners and established sockets", "A listening socket accepts incoming connections on a local address. An established socket has connected to a peer. Loopback listeners serve the local machine; external reachability also depends on interface, routing and firewall policy."),
+            ("Listeners and established sockets", "A listening socket accepts incoming connections on a local address. An established socket has connected to a peer. When macOS withholds the full TCP table, socket counts reflect the processes visible to the current user. Loopback listeners serve the local machine; external reachability also depends on interface, routing and firewall policy."),
             ("Connection states", "TIME_WAIT is a normal phase after a TCP connection closes. Protocol counters accumulate over time. Interpret unusually high counts alongside changes between scans and the application’s symptoms."),
         ],
     },

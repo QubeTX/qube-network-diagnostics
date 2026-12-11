@@ -53,7 +53,7 @@ serde = { version = "1", features = ["derive"] }
 # golden-vectors.json f64 literals load bit-identically to V8/Rust-std (the
 # default fast parser is up to 1 ULP off, which breaks the bit-exact parity
 # contract in src/speedtest/golden_tests.rs).
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 crossterm = "0.29"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 dirs = "6"

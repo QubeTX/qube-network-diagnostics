@@ -171,7 +171,11 @@ async fn collect_sections(
                         None,
                     )
                 } else {
-                    gateway::check_at(gateway).await
+                    let (result, mut detail) = gateway::check_at(gateway).await;
+                    if let Some(info) = &mut detail {
+                        info.interface = native.default_interface.as_ref().map(|i| i.name.clone());
+                    }
+                    (result, detail)
                 }
             }
         )),

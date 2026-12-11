@@ -842,7 +842,12 @@ fn render_technician_details(tech: &TechnicianResults, config: &Config) -> Strin
             .span_row("  TCP CONNECTION STATES")
             .divider();
         b = b.row("ESTABLISHED", &states.established.to_string());
-        b = b.row("TIME_WAIT", &states.time_wait.to_string());
+        if states.scope.is_some() {
+            b = b.row("Scope", "TCP endpoints visible to this user");
+        }
+        if let Some(time_wait) = states.time_wait {
+            b = b.row("TIME_WAIT", &time_wait.to_string());
+        }
         b = b.row("CLOSE_WAIT", &states.close_wait.to_string());
         b = b.row("FIN_WAIT_1", &states.fin_wait_1.to_string());
         b = b.row("FIN_WAIT_2", &states.fin_wait_2.to_string());

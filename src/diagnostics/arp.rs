@@ -148,9 +148,12 @@ async fn collect_windows() -> Option<Vec<ArpEntry>> {
 #[cfg(target_os = "macos")]
 async fn collect_macos() -> Option<Vec<ArpEntry>> {
     let mut cmd = crate::platform::system_command("arp");
-    cmd.args(["-a"]);
+    cmd.arg("-an");
     let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
 
+    if !output.status.success() || output.stdout.is_empty() {
+        return None;
+    }
     let text = String::from_utf8_lossy(&output.stdout);
     let mut entries = Vec::new();
 

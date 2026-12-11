@@ -57,7 +57,7 @@ impl SharedCache {
 #[cfg(target_os = "macos")]
 pub(super) async fn fetch_macos_lsof_tcp_lines() -> Option<Vec<String>> {
     let mut cmd = tokio::process::Command::new("/usr/sbin/lsof");
-    cmd.args(["-nP", "-iTCP", "-FpcPnT"]);
+    cmd.args(["-nP", "-iTCP", "-FpcPntT"]);
     let output = super::topology::observe(cmd, super::util::QUICK).await?;
     if !output.status.success() {
         return None;
@@ -104,8 +104,19 @@ async fn fetch_netstat() -> Option<NetstatCache> {
     Some(NetstatCache { lines, process_map })
 }
 
+/// Darwin sometimes returns success and no bytes when a process cannot see the
+/// TCP table. Only a table with a real header can establish zero sockets.
+#[cfg(any(target_os = "macos", test))]
+pub(super) fn macos_tcp_table(text: &str) -> bool {
+    text.lines().any(|line| {
+        line.starts_with("Proto ")
+            && line.contains("Local Address")
+            && line.contains("Foreign Address")
+    })
+}
+
 #[cfg(target_os = "macos")]
-async fn fetch_netstat() -> Option<NetstatCache> {
+pub(super) async fn fetch_netstat() -> Option<NetstatCache> {
     let mut cmd = crate::platform::system_command("netstat");
     // `-W` is still useful for Darwin's other wide columns. Long IPv6
     // endpoints remain fixed-width on macOS 26, so `connections` prefers the
@@ -114,6 +125,9 @@ async fn fetch_netstat() -> Option<NetstatCache> {
     let output = super::topology::observe(cmd, super::util::QUICK).await?;
 
     let text = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() || !macos_tcp_table(&text) {
+        return None;
+    }
     let lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
 
     Some(NetstatCache {

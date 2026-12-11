@@ -823,7 +823,13 @@ fn mtu(v: &Value) -> Vec<ReportGroup> {
 }
 
 fn states(v: &Value) -> Vec<ReportGroup> {
-    let mut g = empty_group("TCP state snapshot");
+    let mut g = empty_group(
+        if v.get("scope").and_then(Value::as_str) == Some("process_visible_endpoints") {
+            "TCP endpoints visible to this user"
+        } else {
+            "TCP state snapshot"
+        },
+    );
     for (key, label) in [
         ("established", "Connected"),
         ("listen", "Listening"),

@@ -135,6 +135,7 @@ fn parse_macos_connections(lines: &[String]) -> Vec<ConnectionEntry> {
 #[cfg(any(target_os = "macos", test))]
 #[derive(Default)]
 struct MacosLsofTcpRecord {
+    family: Option<String>,
     name: Option<String>,
     state: Option<String>,
 }
@@ -142,11 +143,12 @@ struct MacosLsofTcpRecord {
 #[cfg(any(target_os = "macos", test))]
 fn push_macos_lsof_record(
     entries: &mut Vec<ConnectionEntry>,
-    seen: &mut std::collections::HashSet<(String, String, String, Option<u32>)>,
+    seen: &mut std::collections::HashSet<(String, String, String, Option<u32>, String)>,
     pid: Option<u32>,
     process_name: &Option<String>,
     record: &mut MacosLsofTcpRecord,
 ) {
+    let protocol = record.family.take().unwrap_or_else(|| "TCP".to_string());
     let Some(name) = record.name.take() else {
         record.state = None;
         return;
@@ -156,10 +158,16 @@ fn push_macos_lsof_record(
         .map(|(local, remote)| (local.to_string(), remote.to_string()))
         .unwrap_or_else(|| (name, "*:*".to_string()));
     let state = record.state.take().unwrap_or_default();
-    let key = (local_addr.clone(), remote_addr.clone(), state.clone(), pid);
+    let key = (
+        local_addr.clone(),
+        remote_addr.clone(),
+        state.clone(),
+        pid,
+        protocol.clone(),
+    );
     if seen.insert(key) {
         entries.push(ConnectionEntry {
-            protocol: "TCP".to_string(),
+            protocol,
             local_addr,
             remote_addr,
             state,
@@ -169,11 +177,11 @@ fn push_macos_lsof_record(
     }
 }
 
-/// Parse `lsof -nP -iTCP -FpcPnT`. A `p` line starts a process, `f` starts a
+/// Parse `lsof -nP -iTCP -FpcPntT`. A `p` line starts a process, `f` starts a
 /// socket record, `n` carries the complete endpoint, and `TST=` carries state.
 /// This is the macOS 26 fallback for `netstat`'s fixed-width IPv6 truncation.
 #[cfg(any(target_os = "macos", test))]
-fn parse_macos_lsof_connections(lines: &[String]) -> Vec<ConnectionEntry> {
+pub(super) fn parse_macos_lsof_connections(lines: &[String]) -> Vec<ConnectionEntry> {
     let mut entries = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut pid = None;
@@ -189,6 +197,10 @@ fn parse_macos_lsof_connections(lines: &[String]) -> Vec<ConnectionEntry> {
             process_name = Some(value.to_string());
         } else if line.starts_with('f') {
             push_macos_lsof_record(&mut entries, &mut seen, pid, &process_name, &mut record);
+        } else if line == "tIPv4" {
+            record.family = Some("TCP4".to_string());
+        } else if line == "tIPv6" {
+            record.family = Some("TCP6".to_string());
         } else if let Some(value) = line.strip_prefix('n') {
             record.name = Some(value.to_string());
         } else if let Some(value) = line.strip_prefix("TST=") {
@@ -209,13 +221,8 @@ async fn collect_macos() -> Option<Vec<ConnectionEntry>> {
         }
     }
 
-    let mut cmd = crate::platform::system_command("netstat");
-    cmd.args(["-anW", "-p", "tcp"]);
-    let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    let lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
-    Some(parse_macos_connections(&lines))
+    let table = super::shared_cache::fetch_netstat().await?;
+    Some(parse_macos_connections(&table.lines))
 }
 
 #[cfg(target_os = "linux")]
@@ -290,7 +297,7 @@ mod tests {
     #[test]
     fn macos_26_lsof_field_output_preserves_complete_ipv6_and_process() {
         // Captured-format fixture from macOS 26 `/usr/sbin/lsof -nP -iTCP
-        // -FpcPnT`; addresses are intentionally long enough to be truncated
+        // -FpcPntT`; addresses are intentionally long enough to be truncated
         // by Darwin `netstat`.
         let fixture = [
             "p7850",

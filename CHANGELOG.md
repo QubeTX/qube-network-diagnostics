@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Include the selected interface with gateway measurements. Use visible process sockets when macOS withholds its TCP table, and omit an unavailable ARP inventory.
+- Require serde_json 1.0.157 for three RustSec fixes and refresh the yanked pin-project-lite lockfile entry.
 - Make the macOS release scripts check captured architecture, signing and Gatekeeper output without short-reading a pipeline under Bash pipefail.
 - Report available UDP and ICMP statistics when macOS suppresses cumulative TCP counters. ICMP output histograms account for replies as well as errors.
 

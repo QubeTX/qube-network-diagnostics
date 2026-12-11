@@ -172,17 +172,13 @@ async fn collect_macos() -> Option<ProtocolStatistics> {
     }
     let mut stats = parse_macos_protocol_stats(&String::from_utf8_lossy(&output.stdout))?;
     if let Some(tcp) = &mut stats.tcp {
-        let mut cmd = crate::platform::system_command("netstat");
-        cmd.args(["-anW", "-p", "tcp"]);
-        tcp.current_connections = super::util::run_with_timeout(cmd, super::util::QUICK)
-            .await
-            .filter(|output| output.status.success())
-            .map(|output| {
-                String::from_utf8_lossy(&output.stdout)
-                    .lines()
-                    .filter(|line| line.split_whitespace().last() == Some("ESTABLISHED"))
-                    .count() as u64
-            });
+        tcp.current_connections = super::shared_cache::fetch_netstat().await.map(|table| {
+            table
+                .lines
+                .iter()
+                .filter(|line| line.split_whitespace().last() == Some("ESTABLISHED"))
+                .count() as u64
+        });
     }
     Some(stats)
 }
