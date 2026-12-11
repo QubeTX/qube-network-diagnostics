@@ -30,6 +30,9 @@ case "$hide_cargo" in
 esac
 
 work_root=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/nd300-unix-public.XXXXXXXX")
+# macOS commonly exposes its temporary directory through the /var symlink.
+# Give the isolated install the same physical prefix throughout its lifecycle.
+work_root=$(CDPATH='' cd -- "$work_root" && pwd -P)
 test_home="$work_root/home"
 evidence_dir=${EVIDENCE_DIR:-"$work_root/evidence"}
 mkdir -p "$test_home" "$evidence_dir"
