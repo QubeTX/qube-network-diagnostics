@@ -443,6 +443,9 @@ fn protocols(v: &Value) -> Vec<ReportGroup> {
             "Cumulative OS counters; no interval or rate measured.",
         )],
     )];
+    if v.get("tcp").is_none() {
+        output.push(group("TCP", [("Counters", "Unavailable")]));
+    }
     for (key, title, fields) in [
         (
             "tcp",
@@ -929,6 +932,8 @@ fn wifi(v: &Value) -> Vec<ReportGroup> {
             combine([
                 fmt_unit(e, "rssi_dbm", "dBm"),
                 fmt_unit(e, "signal_pct", "%"),
+                fmt_unit(e, "noise_dbm", "dBm").map(|n| format!("noise floor {n}")),
+                fmt_unit(e, "snr_db", "dB").map(|n| format!("signal-to-noise {n}")),
             ]),
         );
         row(
@@ -1723,10 +1728,12 @@ mod tests {
     fn wifi_dns_and_clock_have_units_and_named_entities() {
         let wifi = rendered(
             "wifi",
-            json!([{"interface":"en0","ssid":"Studio","rssi_dbm":-61,"signal_pct":80,"channel":36,"band":"5 GHz","phy_mode":"802.11ax","rx_rate_mbps":600,"tx_rate_mbps":480,"assessment":"Good signal"}]),
+            json!([{"interface":"en0","ssid":"Studio","rssi_dbm":-61,"noise_dbm":-91,"snr_db":30,"signal_pct":80,"channel":36,"band":"5 GHz","phy_mode":"802.11ax","rx_rate_mbps":600,"tx_rate_mbps":480,"assessment":"Good signal"}]),
         );
         assert!(wifi.contains("Studio"));
         assert!(wifi.contains("-61 dBm"));
+        assert!(wifi.contains("noise floor -91 dBm"));
+        assert!(wifi.contains("signal-to-noise 30 dB"));
         assert!(wifi.contains("transmit 480 Mbps"));
         let dns = rendered(
             "dns_benchmark",

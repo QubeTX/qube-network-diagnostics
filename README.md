@@ -231,6 +231,8 @@ The overview puts exceptions first, followed by connection, performance and reac
 
 Open `nd300 config` or `nd300 --config` to set the technician display, characters, color and speed-test preference for your interactive scans. `--tui` with `-t` opens the workspace for one run and `--speed` includes the speed test. Scripts and recovery commands use their command-line settings. M-Lab publication still requires explicit consent.
 
+On Apple Silicon and Intel Macs, technician mode reads the connected Wi-Fi radio using CoreWLAN. The Wi-Fi section can show the noise floor in dBm and signal-to-noise ratio in dB. Network names follow macOS privacy settings. UDP and ICMP counters can appear independently when macOS withholds TCP totals.
+
 An unavailable ping tool or an incomplete probe is labeled in the readings. A bufferbloat grade needs observed traffic and latency in both load directions. A deadline preserves completed sections and lists unfinished checks. Changes to the observed network path interrupt measurements that span the change.
 
 ## Example Output

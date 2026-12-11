@@ -93,7 +93,8 @@ for name in nd300 speedqx; do
         echo "packaged binary is not executable: $name" >&2
         exit 65
     fi
-    if ! file "$binary" | grep -Fq "$expected_arch"; then
+    binary_description=$(file "$binary")
+    if [[ $binary_description != *"$expected_arch"* ]]; then
         echo "wrong architecture for ${name}; expected ${expected_arch}" >&2
         file "$binary" >&2
         exit 1
@@ -117,10 +118,10 @@ for name in nd300 speedqx; do
     if [[ $trust == --require-trust ]]; then
         codesign --verify --strict --verbose=4 "$binary"
         signature_details=$(codesign -d --verbose=4 "$binary" 2>&1)
-        printf '%s\n' "$signature_details" | grep -Fqx "Identifier=${identifier}"
-        printf '%s\n' "$signature_details" | grep -Fqx "TeamIdentifier=${expected_team_id}"
-        printf '%s\n' "$signature_details" | grep -Eq '^CodeDirectory .*flags=.*\(runtime\)'
-        printf '%s\n' "$signature_details" | grep -Eq '^Timestamp=.+'
+        grep -Fqx "Identifier=${identifier}" <<< "$signature_details"
+        grep -Fqx "TeamIdentifier=${expected_team_id}" <<< "$signature_details"
+        grep -Eq '^CodeDirectory .*flags=.*\(runtime\)' <<< "$signature_details"
+        grep -Eq '^Timestamp=.+' <<< "$signature_details"
         certificate_prefix="${work_dir}/${name}-embedded-signing-certificate"
         codesign -d --extract-certificates="$certificate_prefix" "$binary" >/dev/null 2>&1
         embedded_fingerprint=$(openssl x509 \
@@ -153,7 +154,7 @@ for name in nd300 speedqx; do
             printf '%s\n' "$gatekeeper_assessment" >&2
             exit 1
         fi
-        if ! printf '%s\n' "$gatekeeper_assessment" | grep -Fq 'source=Notarized Developer ID'; then
+        if ! grep -Fq 'source=Notarized Developer ID' <<< "$gatekeeper_assessment"; then
             echo "Gatekeeper did not identify ${target}/${name} as Notarized Developer ID" >&2
             printf '%s\n' "$gatekeeper_assessment" >&2
             exit 1

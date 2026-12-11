@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.2.0] - 2026-12-10
+
+### Added
+
+- Technician Wi-Fi diagnostics on macOS now read the connected radio through CoreWLAN. Signal and noise readings from the same observation provide an optional signal-to-noise ratio in text, the live workspace and JSON. A bounded system profiler fallback supports unavailable native readings.
+
+### Fixed
+
+- Make the macOS release scripts check captured architecture, signing and Gatekeeper output without short-reading a pipeline under Bash pipefail.
+- Report available UDP and ICMP statistics when macOS suppresses cumulative TCP counters. ICMP output histograms account for replies as well as errors.
+
 ## [4.1.5] - 2026-12-05
 
 ### Fixed

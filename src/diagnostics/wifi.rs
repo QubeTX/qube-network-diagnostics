@@ -9,6 +9,9 @@ use serde::Serialize;
 
 use super::util;
 
+#[cfg(target_os = "macos")]
+mod corewlan;
+
 #[derive(Debug, Clone, Serialize)]
 pub struct WifiLink {
     pub interface: String,
@@ -20,6 +23,10 @@ pub struct WifiLink {
     pub signal_pct: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub rssi_dbm: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub noise_dbm: Option<i32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub snr_db: Option<i32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub channel: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -53,6 +60,9 @@ pub async fn collect() -> Option<Vec<WifiLink>> {
 
     #[cfg(target_os = "macos")]
     {
+        if let Some(links) = corewlan::collect().await {
+            return (!links.is_empty()).then_some(links);
+        }
         let mut json_cmd = tokio::process::Command::new("/usr/sbin/system_profiler");
         json_cmd.args(["SPAirPortDataType", "-json", "-detailLevel", "basic"]);
         if let Some(output) = super::topology::observe(json_cmd, util::PROFILE).await {
@@ -205,6 +215,8 @@ fn parse_netsh(text: &str) -> Vec<WifiLink> {
                     bssid: a.bssid,
                     signal_pct: a.signal_pct,
                     rssi_dbm: None,
+                    noise_dbm: None,
+                    snr_db: None,
                     channel: a.channel,
                     band: a.band,
                     phy_mode: a.phy_mode,
@@ -344,6 +356,8 @@ fn parse_airport(text: &str) -> Vec<WifiLink> {
         bssid,
         signal_pct: None,
         rssi_dbm: rssi,
+        noise_dbm: None,
+        snr_db: None,
         channel,
         band,
         phy_mode: None,
@@ -387,10 +401,16 @@ fn parse_channel_band(value: &str) -> (Option<u32>, Option<String>) {
 }
 
 #[cfg(any(target_os = "macos", test))]
-fn parse_signal_noise(value: &str) -> Option<i32> {
-    value
-        .split_whitespace()
-        .find_map(|part| part.trim_end_matches("dBm").parse::<i32>().ok())
+fn dbm(value: Option<i32>) -> Option<i32> {
+    // CoreWLAN returns zero for unavailable signal/noise.
+    value.filter(|n| (-127..0).contains(n))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn parse_signal_noise(value: &str) -> (Option<i32>, Option<i32>) {
+    let (signal, noise) = value.split_once('/').unwrap_or((value, ""));
+    let read = |field: &str| dbm(field.trim().trim_end_matches("dBm").trim().parse().ok());
+    (read(signal), read(noise))
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -474,10 +494,11 @@ fn parse_system_profiler_json(bytes: &[u8]) -> Vec<WifiLink> {
                 .and_then(|v| v.as_str())
                 .unwrap_or_default();
             let (channel, band) = parse_channel_band(channel_text);
-            let rssi = network
+            let (rssi, noise) = network
                 .get("spairport_signal_noise")
                 .and_then(|v| v.as_str())
-                .and_then(parse_signal_noise);
+                .map(parse_signal_noise)
+                .unwrap_or_default();
             let security = network
                 .get("spairport_security_mode")
                 .and_then(|v| v.as_str())
@@ -496,6 +517,8 @@ fn parse_system_profiler_json(bytes: &[u8]) -> Vec<WifiLink> {
                 bssid,
                 signal_pct: None,
                 rssi_dbm: rssi,
+                noise_dbm: noise,
+                snr_db: rssi.zip(noise).map(|(s, n)| s - n),
                 channel,
                 band,
                 phy_mode,
@@ -517,6 +540,7 @@ fn parse_system_profiler_text(text: &str) -> Vec<WifiLink> {
         interface: String,
         connected: bool,
         current_network_indent: Option<usize>,
+        noise: Option<i32>,
         ssid: Option<String>,
         bssid: Option<String>,
         rssi: Option<i32>,
@@ -538,6 +562,8 @@ fn parse_system_profiler_text(text: &str) -> Vec<WifiLink> {
             bssid: acc.bssid,
             signal_pct: None,
             rssi_dbm: acc.rssi,
+            noise_dbm: acc.noise,
+            snr_db: acc.rssi.zip(acc.noise).map(|(s, n)| s - n),
             channel: acc.channel,
             band: acc.band,
             phy_mode: acc.phy_mode,
@@ -593,7 +619,7 @@ fn parse_system_profiler_text(text: &str) -> Vec<WifiLink> {
                 (acc.channel, acc.band) = parse_channel_band(value);
             }
             "Security" => acc.security = normalize_macos_security(value),
-            "Signal / Noise" => acc.rssi = parse_signal_noise(value),
+            "Signal / Noise" => (acc.rssi, acc.noise) = parse_signal_noise(value),
             "Transmit Rate" => acc.tx_rate = value.parse().ok(),
             "BSSID" => acc.bssid = visible_ssid(value),
             _ => {}
@@ -635,6 +661,8 @@ fn parse_nmcli(text: &str) -> Vec<WifiLink> {
             bssid: (!fields[2].is_empty()).then(|| fields[2].clone()),
             signal_pct: signal,
             rssi_dbm: None,
+            noise_dbm: None,
+            snr_db: None,
             channel,
             band: freq_mhz.map(|f| band_from_mhz(f).to_string()),
             phy_mode: None,
@@ -716,6 +744,8 @@ fn parse_iw_link(iface: &str, text: &str) -> Option<WifiLink> {
         bssid,
         signal_pct: None,
         rssi_dbm: rssi,
+        noise_dbm: None,
+        snr_db: None,
         channel: None,
         band: freq_mhz.map(|f| band_from_mhz(f).to_string()),
         phy_mode: None,
@@ -820,6 +850,13 @@ There is 1 interface on the system:
         assert_eq!(link.channel, Some(48));
         assert_eq!(link.band.as_deref(), Some("5 GHz"));
         assert_eq!(link.rssi_dbm, Some(-58));
+        assert_eq!(link.noise_dbm, Some(-93));
+        assert_eq!(link.snr_db, Some(35));
+        assert_eq!(parse_signal_noise("0 dBm / -90 dBm"), (None, Some(-90)));
+        assert_eq!(
+            parse_signal_noise("-52 dBm / unavailable"),
+            (Some(-52), None)
+        );
         assert_eq!(link.security.as_deref(), Some("WPA2 Personal"));
         assert_eq!(link.tx_rate_mbps, Some(780.0));
     }
