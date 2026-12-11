@@ -588,25 +588,34 @@ fn render_technician_details(tech: &TechnicianResults, config: &Config) -> Strin
             .span_row("  PROTOCOL STATISTICS")
             .divider();
 
-        b = b.row("TCP Active Opens", &stats.tcp.active_opens.to_string());
-        b = b.row("TCP Passive Opens", &stats.tcp.passive_opens.to_string());
-        b = b.row("TCP Current", &stats.tcp.current_connections.to_string());
-        b = b.row("TCP Failed", &stats.tcp.failed_connections.to_string());
-        b = b.row("TCP Resets", &stats.tcp.reset_connections.to_string());
-        b = b.row(
-            "TCP Retransmits",
-            &stats.tcp.segments_retransmitted.to_string(),
-        );
-        b = b.row("TCP Segments In", &stats.tcp.segments_received.to_string());
-        b = b.row("TCP Segments Out", &stats.tcp.segments_sent.to_string());
-        b = b.divider();
-        b = b.row("UDP In", &stats.udp.datagrams_received.to_string());
-        b = b.row("UDP Out", &stats.udp.datagrams_sent.to_string());
-        b = b.row("UDP Errors", &stats.udp.receive_errors.to_string());
-        b = b.divider();
-        b = b.row("ICMP In", &stats.icmp.messages_received.to_string());
-        b = b.row("ICMP Out", &stats.icmp.messages_sent.to_string());
-        b = b.row("ICMP Errors In", &stats.icmp.errors_received.to_string());
+        if let Some(tcp) = &stats.tcp {
+            b = b.row("TCP Active Opens", &tcp.active_opens.to_string());
+            b = b.row("TCP Passive Opens", &tcp.passive_opens.to_string());
+            if let Some(current) = tcp.current_connections {
+                b = b.row("TCP Current", &current.to_string());
+            }
+            b = b.row("TCP Failed", &tcp.failed_connections.to_string());
+            b = b.row("TCP Resets", &tcp.reset_connections.to_string());
+            b = b.row("TCP Retransmits", &tcp.segments_retransmitted.to_string());
+            b = b.row("TCP Segments In", &tcp.segments_received.to_string());
+            b = b.row("TCP Segments Out", &tcp.segments_sent.to_string());
+        } else {
+            b = b.row("TCP counters", "Unavailable");
+        }
+        if let Some(udp) = &stats.udp {
+            b = b
+                .divider()
+                .row("UDP In", &udp.datagrams_received.to_string());
+            b = b.row("UDP Out", &udp.datagrams_sent.to_string());
+            b = b.row("UDP Errors", &udp.receive_errors.to_string());
+        }
+        if let Some(icmp) = &stats.icmp {
+            b = b
+                .divider()
+                .row("ICMP In", &icmp.messages_received.to_string());
+            b = b.row("ICMP Out", &icmp.messages_sent.to_string());
+            b = b.row("ICMP Errors In", &icmp.errors_received.to_string());
+        }
 
         output.push_str(&b.finish());
         output.push('\n');
@@ -833,7 +842,12 @@ fn render_technician_details(tech: &TechnicianResults, config: &Config) -> Strin
             .span_row("  TCP CONNECTION STATES")
             .divider();
         b = b.row("ESTABLISHED", &states.established.to_string());
-        b = b.row("TIME_WAIT", &states.time_wait.to_string());
+        if states.scope.is_some() {
+            b = b.row("Scope", "TCP endpoints visible to this user");
+        }
+        if let Some(time_wait) = states.time_wait {
+            b = b.row("TIME_WAIT", &time_wait.to_string());
+        }
         b = b.row("CLOSE_WAIT", &states.close_wait.to_string());
         b = b.row("FIN_WAIT_1", &states.fin_wait_1.to_string());
         b = b.row("FIN_WAIT_2", &states.fin_wait_2.to_string());
@@ -1121,6 +1135,12 @@ fn render_technician_details(tech: &TechnicianResults, config: &Config) -> Strin
                 (Some(pct), _) => b = b.row("Signal", &format!("{}%", pct)),
                 (None, Some(rssi)) => b = b.row("Signal", &format!("{} dBm", rssi)),
                 _ => {}
+            }
+            if let Some(noise) = link.noise_dbm {
+                b = b.row("Noise floor", &format!("{noise} dBm"));
+            }
+            if let Some(snr) = link.snr_db {
+                b = b.row("Signal-to-noise", &format!("{snr} dB"));
             }
             if let (Some(ch), Some(ref band)) = (link.channel, link.band.as_ref()) {
                 b = b.row("Channel", &format!("{} ({})", ch, band));

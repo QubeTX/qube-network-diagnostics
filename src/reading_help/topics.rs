@@ -25,7 +25,7 @@ pub(super) static GUIDES: &[Guide] = &[
         entries: &[
             ("Adapters and interfaces", "An adapter is a physical or virtual network device. An interface carries addresses and routes. A computer can have several configured interfaces while only one carries a given connection."),
             ("Addresses and DHCP", "IPv4 and IPv6 can coexist on the same interface. A link-local address serves the local segment. DHCP supplies leased settings on networks that use it; statically configured interfaces need no lease."),
-            ("Wi-Fi and link speed", "Wi-Fi signal and negotiated link rate describe the radio link to the access point. Application throughput also depends on contention, overhead and the path beyond that link."),
+            ("Wi-Fi and link speed", "Wi-Fi signal and negotiated link rate describe the radio link to the access point. On a Mac, the noise floor is background radio energy in dBm. Subtracting it from signal strength gives the signal-to-noise ratio in dB. Application throughput also depends on contention, overhead and the path beyond that link."),
             ("Counters and neighbors", "Byte, error and discard counters usually accumulate while an interface is running. Compare two observations on the same interface to see whether they are increasing. ARP maps nearby IPv4 addresses to link-layer addresses; a cached neighbor alone does not prove current reachability."),
         ],
     },
@@ -62,7 +62,7 @@ pub(super) static GUIDES: &[Guide] = &[
         entries: &[
             ("Outbound test", "ND-300 attempts TCP connections to selected remote services. Open means a connection succeeded to at least one test endpoint. The elapsed time measures the TCP connection, excluding DNS resolution."),
             ("Blocked or untested", "A failed connection can reflect remote policy, routing or filtering along the path. An unresolved hostname can prevent the test entirely. A TCP DNS-port result describes TCP, even though many DNS queries use UDP."),
-            ("Listeners and established sockets", "A listening socket accepts incoming connections on a local address. An established socket has connected to a peer. Loopback listeners serve the local machine; external reachability also depends on interface, routing and firewall policy."),
+            ("Listeners and established sockets", "A listening socket accepts incoming connections on a local address. An established socket has connected to a peer. When macOS withholds the full TCP table, socket counts reflect the processes visible to the current user. Loopback listeners serve the local machine; external reachability also depends on interface, routing and firewall policy."),
             ("Connection states", "TIME_WAIT is a normal phase after a TCP connection closes. Protocol counters accumulate over time. Interpret unusually high counts alongside changes between scans and the application’s symptoms."),
         ],
     },

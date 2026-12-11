@@ -24,6 +24,9 @@ pub async fn collect_with_cache(cache: &SharedCache) -> Option<Vec<ListeningPort
         if let Some(ref nc) = cache.netstat {
             return Some(parse_macos_listeners(&nc.lines));
         }
+        if let Some(lines) = &cache.macos_lsof_tcp {
+            return Some(listeners_from_lsof(lines));
+        }
     }
 
     let _ = cache;
@@ -145,15 +148,35 @@ fn parse_macos_addr_port(value: &str) -> Option<(String, u16)> {
     Some((address.to_string(), port))
 }
 
+#[cfg(any(target_os = "macos", test))]
+fn listeners_from_lsof(lines: &[String]) -> Vec<ListeningPort> {
+    super::connections::parse_macos_lsof_connections(lines)
+        .into_iter()
+        .filter(|socket| socket.state == "LISTEN")
+        .filter_map(|socket| {
+            let (address, port) = socket.local_addr.rsplit_once(':')?;
+            Some(ListeningPort {
+                protocol: socket.protocol,
+                address: address
+                    .trim_start_matches('[')
+                    .trim_end_matches(']')
+                    .to_owned(),
+                port: port.parse().ok()?,
+                pid: socket.pid,
+                process_name: socket.process_name,
+            })
+        })
+        .collect()
+}
+
 #[cfg(target_os = "macos")]
 async fn collect_macos() -> Option<Vec<ListeningPort>> {
-    let mut cmd = crate::platform::system_command("netstat");
-    cmd.args(["-anW", "-p", "tcp"]);
-    let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    let lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
-    Some(parse_macos_listeners(&lines))
+    if let Some(table) = super::shared_cache::fetch_netstat().await {
+        return Some(parse_macos_listeners(&table.lines));
+    }
+    super::shared_cache::fetch_macos_lsof_tcp_lines()
+        .await
+        .map(|lines| listeners_from_lsof(&lines))
 }
 
 #[cfg(target_os = "linux")]
@@ -228,6 +251,38 @@ fn parse_ss_process(s: &str) -> (Option<u32>, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hidden_macos_tcp_table_falls_back_to_visible_sockets() {
+        assert!(!super::super::shared_cache::macos_tcp_table(""));
+        assert!(super::super::shared_cache::macos_tcp_table(
+            "Proto Recv-Q Send-Q  Local Address  Foreign Address  (state)"
+        ));
+        let lines = [
+            "p42",
+            "cfixture",
+            "f4",
+            "tIPv4",
+            "n*:5000",
+            "TST=LISTEN",
+            "f5",
+            "tIPv6",
+            "n*:5000",
+            "TST=LISTEN",
+            "f6",
+            "tIPv6",
+            "n[::1]:6000->[::1]:7000",
+            "TST=ESTABLISHED",
+        ]
+        .map(str::to_string);
+        let ports = listeners_from_lsof(&lines);
+        assert_eq!(ports.len(), 2);
+        assert_eq!((ports[0].port, ports[0].protocol.as_str()), (5000, "TCP4"));
+        assert_eq!(
+            (ports[1].pid, ports[1].protocol.as_str()),
+            (Some(42), "TCP6")
+        );
+    }
 
     #[test]
     fn parses_darwin_dotted_endpoints() {

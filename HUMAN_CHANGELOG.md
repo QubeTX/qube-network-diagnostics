@@ -7,6 +7,14 @@ For the technical version with versions, file paths, and PR links, see [CHANGELO
 ---
 
 
+## December 10, 2026 — Mac network readings
+
+- The technician report reads Wi-Fi directly from the Mac. It shows how far the signal rises above background noise when the radio supplies both readings.
+- Macs that hide some network counters now show the traffic counts they can measure.
+- The report identifies the adapter used to reach the router and shows listening services that macOS lets the current user see.
+- Updated the component that reads network responses to handle malformed data safely.
+- The Mac release checks now read the full signing result before deciding whether a download is ready.
+
 ## December 5, 2026 — Mac installation
 
 - Fixed a startup failure on Macs without Homebrew XZ. Running the shell installer again replaces both affected commands.

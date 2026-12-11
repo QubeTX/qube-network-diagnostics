@@ -1,6 +1,6 @@
 [package]
 name = "nd300"
-version = "4.1.5"
+version = "4.2.0"
 edition = "2021"
 authors = ["Emmett S <hey@emmetts.dev>"]
 description = "Cross-platform network diagnostic tool"
@@ -53,7 +53,7 @@ serde = { version = "1", features = ["derive"] }
 # golden-vectors.json f64 literals load bit-identically to V8/Rust-std (the
 # default fast parser is up to 1 ULP off, which breaks the bit-exact parity
 # contract in src/speedtest/golden_tests.rs).
-serde_json = { version = "1", features = ["float_roundtrip"] }
+serde_json = { version = "1.0.157", features = ["float_roundtrip"] }
 crossterm = "0.29"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 dirs = "6"
@@ -98,6 +98,8 @@ tar = "0.4"
 xz2 = "0.1"
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-core-wlan = { version = "0.3.2", default-features = false, features = ["std", "CWChannel", "CWInterface", "CWWiFiClient", "CoreWLANTypes"] }
 # Ship both macOS commands independently of the build host's Homebrew XZ.
 xz2 = { version = "0.1", features = ["static"] }
 # Pin the embedded Developer ID leaf certificate used by signed release CLIs.

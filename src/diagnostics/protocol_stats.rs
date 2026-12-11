@@ -2,9 +2,12 @@ use serde::Serialize;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct ProtocolStatistics {
-    pub tcp: TcpStats,
-    pub udp: UdpStats,
-    pub icmp: IcmpStats,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tcp: Option<TcpStats>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub udp: Option<UdpStats>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub icmp: Option<IcmpStats>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -13,7 +16,8 @@ pub struct TcpStats {
     pub passive_opens: u64,
     pub failed_connections: u64,
     pub reset_connections: u64,
-    pub current_connections: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub current_connections: Option<u64>,
     pub segments_received: u64,
     pub segments_sent: u64,
     pub segments_retransmitted: u64,
@@ -64,7 +68,7 @@ async fn collect_windows() -> Option<ProtocolStatistics> {
         passive_opens: 0,
         failed_connections: 0,
         reset_connections: 0,
-        current_connections: 0,
+        current_connections: Some(0),
         segments_received: 0,
         segments_sent: 0,
         segments_retransmitted: 0,
@@ -115,7 +119,7 @@ async fn collect_windows() -> Option<ProtocolStatistics> {
                 } else if line.contains("Reset") && line.contains("Connection") {
                     tcp.reset_connections = val;
                 } else if line.contains("Current") {
-                    tcp.current_connections = val;
+                    tcp.current_connections = Some(val);
                 } else if line.contains("Segments Received") {
                     tcp.segments_received = val;
                 } else if line.contains("Segments Sent") && !line.contains("Re") {
@@ -150,7 +154,11 @@ async fn collect_windows() -> Option<ProtocolStatistics> {
         }
     }
 
-    Some(ProtocolStatistics { tcp, udp, icmp })
+    Some(ProtocolStatistics {
+        tcp: Some(tcp),
+        udp: Some(udp),
+        icmp: Some(icmp),
+    })
 }
 
 #[cfg(target_os = "macos")]
@@ -159,16 +167,19 @@ async fn collect_macos() -> Option<ProtocolStatistics> {
     cmd.args(["-s"]);
     let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
 
-    let text = String::from_utf8_lossy(&output.stdout);
-
-    let mut stats = parse_macos_protocol_stats(&text)?;
-    let mut connections_cmd = crate::platform::system_command("netstat");
-    connections_cmd.args(["-anW", "-p", "tcp"]);
-    let connections = super::util::run_with_timeout(connections_cmd, super::util::QUICK).await?;
-    stats.tcp.current_connections = String::from_utf8_lossy(&connections.stdout)
-        .lines()
-        .filter(|line| line.split_whitespace().last() == Some("ESTABLISHED"))
-        .count() as u64;
+    if !output.status.success() {
+        return None;
+    }
+    let mut stats = parse_macos_protocol_stats(&String::from_utf8_lossy(&output.stdout))?;
+    if let Some(tcp) = &mut stats.tcp {
+        tcp.current_connections = super::shared_cache::fetch_netstat().await.map(|table| {
+            table
+                .lines
+                .iter()
+                .filter(|line| line.split_whitespace().last() == Some("ESTABLISHED"))
+                .count() as u64
+        });
+    }
     Some(stats)
 }
 
@@ -179,7 +190,7 @@ fn parse_macos_protocol_stats(text: &str) -> Option<ProtocolStatistics> {
         passive_opens: 0,
         failed_connections: 0,
         reset_connections: 0,
-        current_connections: 0,
+        current_connections: None,
         segments_received: 0,
         segments_sent: 0,
         segments_retransmitted: 0,
@@ -198,7 +209,10 @@ fn parse_macos_protocol_stats(text: &str) -> Option<ProtocolStatistics> {
     };
 
     let mut section = "";
-    let mut icmp_input_histogram = false;
+    let mut udp_available = false;
+    let mut icmp_available = false;
+    let mut histogram = "";
+    let mut icmp_output_total = None::<u64>;
     let mut icmp_input_total = 0u64;
     for line in text.lines() {
         let trimmed = line.trim();
@@ -212,7 +226,7 @@ fn parse_macos_protocol_stats(text: &str) -> Option<ProtocolStatistics> {
         }
         if trimmed == "icmp:" {
             section = "icmp";
-            icmp_input_histogram = false;
+            histogram = "";
             continue;
         }
         if trimmed.ends_with(':') && !trimmed.contains(' ') {
@@ -245,8 +259,10 @@ fn parse_macos_protocol_stats(text: &str) -> Option<ProtocolStatistics> {
             "udp" => {
                 if trimmed.contains("datagram") && trimmed.contains("received") {
                     udp.datagrams_received = val;
+                    udp_available |= extract_leading_number(trimmed).is_some();
                 } else if trimmed.contains("datagram") && trimmed.contains("output") {
                     udp.datagrams_sent = val;
+                    udp_available |= extract_leading_number(trimmed).is_some();
                 } else if trimmed.contains("dropped due to no socket") {
                     udp.no_port_errors = val;
                 } else if trimmed.contains("incomplete header")
@@ -258,19 +274,35 @@ fn parse_macos_protocol_stats(text: &str) -> Option<ProtocolStatistics> {
                 }
             }
             "icmp" => {
-                if trimmed == "Input histogram:" {
-                    icmp_input_histogram = true;
-                } else if trimmed.ends_with("calls to icmp_error") {
+                if trimmed == "Input histogram:" || trimmed == "Output histogram:" {
+                    histogram = trimmed;
+                    if histogram == "Output histogram:" {
+                        icmp_output_total = Some(0);
+                    }
+                } else if let Some((_, count)) = trimmed.rsplit_once(':') {
+                    if let Ok(n) = count.trim().parse::<u64>() {
+                        match histogram {
+                            "Input histogram:" => {
+                                icmp_input_total = icmp_input_total.saturating_add(n)
+                            }
+                            "Output histogram:" => {
+                                icmp_output_total =
+                                    Some(icmp_output_total.unwrap_or(0).saturating_add(n));
+                            }
+                            _ => continue,
+                        }
+                        icmp_available = true;
+                    }
+                } else if trimmed.ends_with("calls to icmp_error")
+                    || trimmed.ends_with("call to icmp_error")
+                {
+                    icmp_available |= extract_leading_number(trimmed).is_some();
                     icmp.errors_sent = val;
                     icmp.messages_sent = icmp.messages_sent.saturating_add(val);
-                } else if trimmed.ends_with("message response generated") {
+                } else if trimmed.ends_with("message response generated")
+                    || trimmed.ends_with("message responses generated")
+                {
                     icmp.messages_sent = icmp.messages_sent.saturating_add(val);
-                } else if icmp_input_histogram && trimmed.contains(':') {
-                    let histogram_value = trimmed
-                        .rsplit_once(':')
-                        .and_then(|(_, value)| value.trim().parse::<u64>().ok())
-                        .unwrap_or(0);
-                    icmp_input_total = icmp_input_total.saturating_add(histogram_value);
                 } else if trimmed.contains("bad code")
                     || trimmed.contains("bad checksum")
                     || trimmed.contains("bad length")
@@ -284,19 +316,22 @@ fn parse_macos_protocol_stats(text: &str) -> Option<ProtocolStatistics> {
     }
     icmp.messages_received = icmp_input_total;
 
-    // Current macOS releases can expose a populated TCP connection table while
-    // `netstat -s` returns an all-zero TCP block. The public schema uses plain
-    // integers, so serializing that block would claim measured zeroes. Omit
-    // this optional technician section until the kernel supplies counters.
+    if let Some(total) = icmp_output_total {
+        icmp.messages_sent = total;
+    }
+    // macOS may suppress the entire TCP block while exposing UDP and ICMP.
     let tcp_available = tcp.active_opens > 0
         || tcp.passive_opens > 0
         || tcp.failed_connections > 0
         || tcp.reset_connections > 0
-        || tcp.current_connections > 0
         || tcp.segments_received > 0
         || tcp.segments_sent > 0
         || tcp.segments_retransmitted > 0;
-    tcp_available.then_some(ProtocolStatistics { tcp, udp, icmp })
+    (tcp_available || udp_available || icmp_available).then_some(ProtocolStatistics {
+        tcp: tcp_available.then_some(tcp),
+        udp: udp_available.then_some(udp),
+        icmp: icmp_available.then_some(icmp),
+    })
 }
 
 #[cfg(target_os = "linux")]
@@ -306,7 +341,7 @@ async fn collect_linux() -> Option<ProtocolStatistics> {
         passive_opens: 0,
         failed_connections: 0,
         reset_connections: 0,
-        current_connections: 0,
+        current_connections: Some(0),
         segments_received: 0,
         segments_sent: 0,
         segments_retransmitted: 0,
@@ -342,7 +377,7 @@ async fn collect_linux() -> Option<ProtocolStatistics> {
                         "PassiveOpens" => tcp.passive_opens = val,
                         "AttemptFails" => tcp.failed_connections = val,
                         "EstabResets" => tcp.reset_connections = val,
-                        "CurrEstab" => tcp.current_connections = val,
+                        "CurrEstab" => tcp.current_connections = Some(val),
                         "InSegs" => tcp.segments_received = val,
                         "OutSegs" => tcp.segments_sent = val,
                         "RetransSegs" => tcp.segments_retransmitted = val,
@@ -375,7 +410,11 @@ async fn collect_linux() -> Option<ProtocolStatistics> {
         }
     }
 
-    Some(ProtocolStatistics { tcp, udp, icmp })
+    Some(ProtocolStatistics {
+        tcp: Some(tcp),
+        udp: Some(udp),
+        icmp: Some(icmp),
+    })
 }
 
 #[cfg(windows)]
@@ -402,18 +441,27 @@ mod tests {
     fn current_macos_udp_wording_and_icmp_histogram_parse() {
         let fixture = "tcp:\n\t12 packets sent\n\t3 data packets retransmitted\n\t15 packets received\n\t2 connection requests\n\t1 connection accept\nudp:\n\t409241 datagrams received\n\t\t7 dropped due to no socket\n\t\t3 dropped due to full socket buffers\n\t104267 datagrams output\nicmp:\n\t5 calls to icmp_error\n\tInput histogram:\n\t\techo reply: 8\n\t\tdestination unreachable: 2\n\t1 message response generated\n";
         let stats = parse_macos_protocol_stats(fixture).unwrap();
-        assert_eq!(stats.tcp.segments_sent, 12);
-        assert_eq!(stats.tcp.segments_retransmitted, 3);
-        assert_eq!(stats.udp.datagrams_sent, 104267);
-        assert_eq!(stats.udp.no_port_errors, 7);
-        assert_eq!(stats.udp.receive_errors, 3);
-        assert_eq!(stats.icmp.messages_received, 10);
-        assert_eq!(stats.icmp.messages_sent, 6);
+        let tcp = stats.tcp.unwrap();
+        let udp = stats.udp.unwrap();
+        let icmp = stats.icmp.unwrap();
+        assert_eq!(tcp.segments_sent, 12);
+        assert_eq!(tcp.segments_retransmitted, 3);
+        assert_eq!(udp.datagrams_sent, 104267);
+        assert_eq!(udp.no_port_errors, 7);
+        assert_eq!(udp.receive_errors, 3);
+        assert_eq!(icmp.messages_received, 10);
+        assert_eq!(icmp.messages_sent, 6);
     }
 
     #[test]
-    fn suppressed_macos_tcp_counters_omit_optional_section() {
-        let fixture = "tcp:\n\t0 packet sent\n\t0 packet received\n\t0 connection request\n\t0 connection accept\nudp:\n\t12 datagrams received\n\t9 datagrams output\n";
-        assert!(parse_macos_protocol_stats(fixture).is_none());
+    fn suppressed_tcp_preserves_independently_measured_protocols() {
+        let fixture = "tcp:\n  0 packet sent\n  0 packet received\nudp:\n  12 datagrams received\n  9 datagrams output\nicmp:\n  2 calls to icmp_error\n  Output histogram:\n    echo reply: 3\n    destination unreachable: 2\n  Input histogram:\n    echo reply: 8\n  3 message responses generated\n";
+        let partial = serde_json::to_value(parse_macos_protocol_stats(fixture).unwrap()).unwrap();
+        assert!(partial.get("tcp").is_none());
+        assert_eq!(partial["udp"]["datagrams_received"], 12);
+        assert_eq!(partial["icmp"]["messages_sent"], 5);
+        assert_eq!(partial["icmp"]["messages_received"], 8);
+        assert!(parse_macos_protocol_stats("tcp:\n  0 packet sent\n").is_none());
+        assert!(parse_macos_protocol_stats("udp:\n unknown\n").is_none());
     }
 }

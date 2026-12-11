@@ -178,15 +178,15 @@ for name in "${binaries[@]}"; do
     identifier=$(identifier_for "$name")
     codesign --verify --strict --verbose=4 "$binary"
     signature_details=$(codesign -d --verbose=4 "$binary" 2>&1)
-    if ! printf '%s\n' "$signature_details" | grep -Fqx "Identifier=${identifier}"; then
+    if ! grep -Fqx "Identifier=${identifier}" <<< "$signature_details"; then
         echo "signed binary identifier mismatch for ${target}/${name}" >&2
         exit 1
     fi
-    if ! printf '%s\n' "$signature_details" | grep -Fqx "TeamIdentifier=${APPLE_TEAM_ID}"; then
+    if ! grep -Fqx "TeamIdentifier=${APPLE_TEAM_ID}" <<< "$signature_details"; then
         echo "signed binary Team ID mismatch for ${target}/${name}" >&2
         exit 1
     fi
-    if ! printf '%s\n' "$signature_details" | grep -Fqx "Authority=${imported_identity}"; then
+    if ! grep -Fqx "Authority=${imported_identity}" <<< "$signature_details"; then
         echo "signed binary Developer ID authority mismatch for ${target}/${name}" >&2
         exit 1
     fi
@@ -203,11 +203,11 @@ for name in "${binaries[@]}"; do
         echo "signed binary certificate fingerprint mismatch for ${target}/${name}" >&2
         exit 1
     fi
-    if ! printf '%s\n' "$signature_details" | grep -Eq '^CodeDirectory .*flags=.*\(runtime\)'; then
+    if ! grep -Eq '^CodeDirectory .*flags=.*\(runtime\)' <<< "$signature_details"; then
         echo "signed binary is missing the hardened-runtime flag for ${target}/${name}" >&2
         exit 1
     fi
-    if ! printf '%s\n' "$signature_details" | grep -Eq '^Timestamp=.+'; then
+    if ! grep -Eq '^Timestamp=.+' <<< "$signature_details"; then
         echo "signed binary is missing a secure timestamp for ${target}/${name}" >&2
         exit 1
     fi
@@ -263,7 +263,7 @@ for name in "${binaries[@]}"; do
             --no-cache \
             --verbose=4 \
             "$binary" 2>&1) \
-            && printf '%s\n' "$assessment" | grep -Fq 'source=Notarized Developer ID'; then
+            && grep -Fq 'source=Notarized Developer ID' <<< "$assessment"; then
             gatekeeper_accepted=true
             break
         fi
