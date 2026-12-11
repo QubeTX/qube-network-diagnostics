@@ -15,8 +15,8 @@
 ## Active
 
 - [ ] **Release native Mac Wi-Fi diagnostics** - verify physical readings, compare cost and ship all platforms (owner codex) #mac420
-  - [ ] Verify native Wi-Fi and partial protocol reporting on Apple Silicon
-  - [ ] Record paired performance, feature, and speed-test results
+  - [x] Verify native Wi-Fi and partial protocol reporting on Apple Silicon
+  - [x] Record paired performance, feature, and speed-test results
   - [ ] Qualify the exact release commit and verify public artifacts and homepage
 
 - [ ] **Preserve the registered Corporate MSI upgrade folder** - reproduce the 3.4.0 report and verify older updaters, release and workstation (owner codex) #msifolder
