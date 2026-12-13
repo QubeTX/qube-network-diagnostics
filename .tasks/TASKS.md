@@ -24,10 +24,10 @@
   - [x] Record evidence and justified conclusions without claiming unproven comparative accuracy
 
 ## Done
-- [x] **Speed up Windows and Linux technician checks** - shipped 4.2.2 and verified the portable installation (owner codex) (done 2026-12-13) #perf421
+- [x] **Speed up Windows and Linux technician checks** - shipped 4.2.2 and verified the Global MSI upgrade (owner codex) (done 2026-12-13) #perf421
   - [x] Compare technician timing and report coverage on Windows
   - [x] Verify Linux socket collection and cross-platform release checks
-  - [x] Publish the crate, installers and homepage and verify both portable commands. Global MSI replacement waived on 2026-12-13 after Windows returned 1602 twice.
+  - [x] Publish the crate, installers and homepage and verify both commands after upgrading the Global MSI.
 - [x] **Release native Mac Wi-Fi diagnostics** - verify physical readings, compare cost and ship all platforms (owner codex) (done 2026-12-11) #mac420
   - [x] Verify native Wi-Fi and partial protocol reporting on Apple Silicon
   - [x] Record paired performance, feature, and speed-test results

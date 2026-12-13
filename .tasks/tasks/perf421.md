@@ -13,7 +13,7 @@ Compare three alternating pairs of 4.2.0 and candidate release scans on this PC.
 - [x] Windows timing and diagnostic coverage recorded, with no shortened measurement windows.
 - [x] Local checks and PR checks pass including native Linux and Windows.
 - [x] Exact main CI and Apple qualification, crates.io, release files, homepage and workstation portable installation verified.
-- [x] Global MSI replacement waived on 2026-12-13 for this workstation. Windows required secure desktop consent and returned 1602 twice. The registered 4.2.0 install remains intact. Do not report a successful MSI upgrade on this PC.
+- [x] Global MSI upgrade verified on 2026-12-13. The registered 4.2.0 updater installed 4.2.2. Both commands resolve to the single registered installation and match the attested public pair.
 
 ## Evidence
 - Base f77648e811c4ffba88a94cf7cb0604bfa4b0de5d. The manual Apple preflight [49075334355](https://github.com/QubeTX/qube-network-diagnostics/actions/runs/49075334355) passed on both architectures and skipped publication.
@@ -29,7 +29,7 @@ Windows 11 x64, Core Ultra 7 155H, Wi-Fi. Three alternating pairs per mode, inst
 Core-only verdicts matched, with six probes per latency target. All technician JSON key sets matched. All six reported Wi-Fi, driver data, socket owners, route and path MTU, with no unfinished or interrupted sections. All sent 30 packets per target across three targets. The first candidate missed one reply and the second baseline reported a gateway warning. No bandwidth or Linux timing claim follows from this comparison. Raw endpoint data is excluded.
 
 ## Status
-Done 2026-12-13. Version 4.2.2 shipped. The workstation runs the tested portable pair from the ND-300 4.2.2 Console shortcut. The registered Global MSI and default terminal remain at 4.2.0 until a local administrator accepts the update.
+Done 2026-12-13. The workstation runs the 4.2.2 Global MSI from ordinary terminals and the ND-300 Console shortcut. The portable fallback has been retired.
 
 ## Activity
 - 2026-12-13 — Pulled main, preserved existing work, confirmed Global MSI ownership and started Windows measurements. (agent: codex)
@@ -47,3 +47,5 @@ Done 2026-12-13. Version 4.2.2 shipped. The workstation runs the tested portable
 - 2026-12-13 — Windows ZIP SHA-256 4e7770dd85d0e8d5073e362ce7b460dabf44ffa88364bba1873e9535743084c4. Published pair returned zero for both fast reports (5.127 s and 38.577 s), all 90 probes returned and the 26 technician keys matched. The interactive terminal test passed. The bounded SpeedQX smoke returned 13 download samples and stopped at 250 MB before upload. (agent: codex)
 - 2026-12-13 — The registered 4.2.0 updater selected the correct 4.2.2 Global MSI, verified its checksum and launched Windows Installer. Both attempts ended with error 1602 after 123 seconds at the Windows elevation prompt. Confirmed the original product, version and install source remain unchanged. Installed the verified portable archive in a separate user directory and checked each executable against the attested pair. The Start menu console sets its search path for that process alone. Both version checks returned 4.2.2. (agent: codex)
 - 2026-12-13 — Installed 4.2.2 returned zero on the core and technician fast reports in 5.136 s and 38.561 s. The 26 technician keys matched, including the Windows Wi-Fi and socket information. All three sets of 30 probes returned. A 750 MB Quick test completed both directions with 16 samples each and no M-Lab opt-in. The terminal retest passed keyboard, resize, cancellation, export and settings. This confirms the portable installation only. (agent: codex)
+- 2026-12-13 — Retried the Global MSI after the user returned. A concurrent installer initially produced 1618. After it finished, Windows recorded consent and the registered updater completed in 124 seconds with exit 0. The first InstallValidate took 115 seconds. Verified one Global MSI product, both executable hashes against the public 4.2.2 ZIP and both update checks against the latest release. The previous waiver is resolved. (agent: codex)
+- 2026-12-13 — Both installed fast scans returned exit 0, core in 5.136 s and technician in 38.625 s. All 26 technician fields were present and 90 of 90 probes returned. The installed Quick test completed with 16 download and 17 upload samples. Terminal keyboard, resize, cancellation, export and settings tests passed. Verified the new console uses the system pair and archived the unchanged portable files and old shortcut outside the program and Start menu directories. (agent: codex)
