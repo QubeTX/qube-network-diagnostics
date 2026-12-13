@@ -48,7 +48,18 @@ install_cargo_dist() (
     --output "$archive"
   verify_sha256 "$expected" "$archive"
   if [[ $extension == zip ]]; then
-    unzip -p "$archive" "$binary" > "$work_dir/$binary"
+    # Windows runners include Python but Git Bash may lack unzip. Read only
+    # the pinned root member, with no archive-controlled output paths.
+    python -I - "$archive" "$binary" "$work_dir/$binary" <<'PY'
+import shutil
+import sys
+import zipfile
+
+archive, member, destination = sys.argv[1:]
+with zipfile.ZipFile(archive) as package:
+    with package.open(member) as source, open(destination, "xb") as output:
+        shutil.copyfileobj(source, output)
+PY
   else
     tar -xJOf "$archive" "cargo-dist-$target/$binary" > "$work_dir/$binary"
   fi

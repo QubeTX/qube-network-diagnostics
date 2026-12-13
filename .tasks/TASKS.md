@@ -14,9 +14,9 @@
 
 ## Active
 
-- [ ] **Speed up Windows and Linux technician checks** - qualify and ship 4.2.1, then upgrade this PC (owner codex) #perf421
-  - [ ] Compare technician timing and report coverage on Windows
-  - [ ] Verify Linux socket collection and cross-platform release checks
+- [ ] **Speed up Windows and Linux technician checks** - qualify and ship 4.2.2, then upgrade this PC (owner codex) #perf421
+  - [x] Compare technician timing and report coverage on Windows
+  - [x] Verify Linux socket collection and cross-platform release checks
   - [ ] Publish the crate, installers and homepage and verify the Global MSI upgrade
 
 - [ ] **Preserve the registered Corporate MSI upgrade folder** - reproduce the 3.4.0 report and verify older updaters, release and workstation (owner codex) #msifolder

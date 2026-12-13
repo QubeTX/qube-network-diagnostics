@@ -174,6 +174,8 @@ ancestor substitution. See `docs/docs-only-ci.md` for policy and evidence.
 
 Both macOS binaries statically link the archive decoder. Check their Mach-O dependencies before executing the packaged pair on either architecture, since a build runner may supply libraries absent on users' Macs.
 
+The Windows candidate matrix exercises the real pinned cargo-dist archive on Windows Server 2022. Keep ZIP extraction independent of the Git Bash unzip utility and verify the archive digest before extraction.
+
 ### Standard release workflow (run when shipping) — tag-push, consistent with TR-300
 
 Triggers in user prompts: "release", "ship it", "deploy", "tag the release", "push it out", "make this live", "cut a release", "go for it" (after change discussion).

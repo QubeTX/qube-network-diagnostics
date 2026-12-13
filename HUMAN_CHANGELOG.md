@@ -7,6 +7,14 @@ For the technical version with versions, file paths, and PR links, see [CHANGELO
 ---
 
 
+## December 13, 2026 — Desktop downloads
+
+**Fixed**
+
+- A missing build tool held up the desktop downloads. We fixed the packaging step and added a check so the faster network tests can reach people who use the installers.
+
+---
+
 ## December 13, 2026 — Faster network checks
 
 **Improved**

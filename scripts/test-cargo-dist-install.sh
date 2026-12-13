@@ -39,7 +39,7 @@ cat > "$work_dir/bin/uname" <<'EOF'
 #!/usr/bin/env bash
 if [[ $1 == -s ]]; then printf '%s\n' "$TEST_OS"; else printf '%s\n' "$TEST_ARCH"; fi
 EOF
-for tool in tar unzip; do
+for tool in tar unzip python; do
   cat > "$work_dir/bin/$tool" <<'EOF'
 #!/usr/bin/env bash
 printf 'UNSAFE EXTRACTION\n' >> "$TEST_LOG"
