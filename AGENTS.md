@@ -87,7 +87,7 @@ main.rs → Nd300Cli (clap parser, defined in src/cli.rs)
   → diagnostics/mod.rs (concurrent runner; run_all(config, cap) enforces the wall-clock cap internally)
     → 7 core diagnostics (spawned as JoinHandles, raced against the cap) + speed test (sequential) = 8 core total
     → On cap expiry: completed checks are real, unfinished ones become fabricated `timed_out` Fail rows — partial results always render
-    → tech mode (-t): T1 = 21 deep (concurrent, boxed futures) → T2 = route_path ∥ packet_loss ∥ path_mtu → T2b = nat + arp_health (derived) → T3 = bufferbloat (sequential, saturating) = 25 total, uses SharedCache
+    → tech mode (-t): driver enrichment ∥ (SharedCache → independent boxed checks including route_path, packet_loss and path_mtu → derived NAT and ARP health → isolated bufferbloat load)
   → render/ (user_mode | tech_mode | json — selected by format + mode)
   → Exit code: 0=OK, 1=Warn, 2=Fail
 ```
@@ -120,7 +120,7 @@ Technician reports use the live Ratatui workspace on interactive terminals. The 
 
 **Subprocess timeouts:** All fix commands use explicit timeout classes from `actions/fix/cmd.rs`. Diagnostic subprocess/DNS calls are bounded by `diagnostics/util.rs`; a timed-out child is killed and reaped rather than left running. The Apple provider adds progress heartbeats, a whole-phase deadline, and capped exponential backoff with jitter. `run_all` returns partial results at its cap and `main.rs` retains the Ctrl-C race.
 
-**SharedCache (tech mode):** `diagnostics/shared_cache.rs` pre-fetches netstat, ipconfig, sysinfo::Networks, and default gateway data once, shared across 10+ tech-mode diagnostic modules. Built via `SharedCache::build_for_tech_mode()` before the tech diagnostic `tokio::join!`.
+**SharedCache (tech mode):** The runner builds the socket and IP cache from the current topology snapshot alongside driver enrichment. Windows requests process names only for socket owners. Linux shares one numeric ss table across connections, listeners and TCP state counts. Keep the NetworkManager arguments in wifi::NMCLI_LINK identical for priming and reading the connected link without a rescan.
 
 **DiagnosticStatus enum:** `Ok`, `Warn`, `Fail`, `Skip` — only the 8 core diagnostics (the 7 concurrent + speed test) contribute to exit code aggregation; tech-mode deep diagnostics do not.
 

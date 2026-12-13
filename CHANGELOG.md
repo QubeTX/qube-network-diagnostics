@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.2.1] - 2026-12-13
+
+### Improved
+
+- Finish each outbound service check on the first successful connection and report the responding endpoint. Keep retries and wait for both endpoints before reporting a negative result. Cancelling a scan now drops the remaining connection checks.
+- Run sustained loss, route and path MTU measurements alongside independent technician checks, between the speed test and bufferbloat load. Preserve all probe counts and timeouts.
+- On Windows, collect driver metadata alongside the technician checks and limit process refreshes to the names of socket owners.
+- On Linux, use one numeric TCP/UDP socket snapshot for connections, listeners and TCP state counts, with standalone fallbacks. Read NetworkManager's active Wi-Fi entry without requesting a rescan.
+
 ## [4.2.0] - 2026-12-10
 
 ### Added

@@ -43,6 +43,20 @@ pub struct WifiLink {
     pub level: String,
 }
 
+// Share the exact command with topology priming. A background scan of
+// nearby networks during latency probes can disturb the connected radio.
+#[cfg(target_os = "linux")]
+pub(super) const NMCLI_LINK: &[&str] = &[
+    "-t",
+    "-f",
+    "ACTIVE,SSID,BSSID,SIGNAL,CHAN,FREQ,RATE,SECURITY",
+    "dev",
+    "wifi",
+    "list",
+    "--rescan",
+    "no",
+];
+
 pub async fn collect() -> Option<Vec<WifiLink>> {
     #[cfg(windows)]
     {
@@ -88,13 +102,7 @@ pub async fn collect() -> Option<Vec<WifiLink>> {
     {
         // Primary: nmcli terse mode (carries security info).
         let mut cmd = crate::platform::system_command("nmcli");
-        cmd.args([
-            "-t",
-            "-f",
-            "ACTIVE,SSID,BSSID,SIGNAL,CHAN,FREQ,RATE,SECURITY",
-            "dev",
-            "wifi",
-        ]);
+        cmd.args(NMCLI_LINK);
         if let Some(output) = super::topology::observe(cmd, util::QUICK).await {
             if output.status.success() {
                 let text = String::from_utf8_lossy(&output.stdout);

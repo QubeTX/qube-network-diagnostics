@@ -63,16 +63,7 @@ const COMMANDS: &[Observation] = &[
     ("ip", &["-6", "addr", "show"]),
     ("iwgetid", &["-r"]),
     ("iwgetid", &["--freq", "-r"]),
-    (
-        "nmcli",
-        &[
-            "-t",
-            "-f",
-            "ACTIVE,SSID,BSSID,SIGNAL,CHAN,FREQ,RATE,SECURITY",
-            "dev",
-            "wifi",
-        ],
-    ),
+    ("nmcli", super::wifi::NMCLI_LINK),
 ];
 
 pub(super) struct TopologySnapshot {

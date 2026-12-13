@@ -7,6 +7,17 @@ For the technical version with versions, file paths, and PR links, see [CHANGELO
 ---
 
 
+## December 13, 2026 — Faster network checks
+
+**Improved**
+
+- Once a service responds, the report can move on. If it does not respond, the tool still checks both destinations before reporting a problem. Cancelling the scan stops those checks too.
+- The technician report runs more checks together while keeping the full packet-loss test. Speed tests still run separately.
+- On Windows, the report can collect driver details while other checks run. It looks up only the programs using network connections.
+- On Linux, connection details and counts come from the same reading. The Wi-Fi check can use the connected network without starting a search for nearby networks.
+
+---
+
 ## December 10, 2026 — Mac network readings
 
 - The technician report reads Wi-Fi directly from the Mac. It shows how far the signal rises above background noise when the radio supplies both readings.

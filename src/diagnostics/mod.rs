@@ -14,6 +14,8 @@ pub mod gateway;
 pub mod interfaces;
 pub mod ipv6;
 pub mod latency;
+#[cfg(any(target_os = "linux", test))]
+mod linux_sockets;
 pub mod live;
 mod runner;
 mod topology;
