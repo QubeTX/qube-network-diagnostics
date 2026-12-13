@@ -44,23 +44,14 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 const RETRY_DELAY: Duration = Duration::from_millis(250);
 
 pub async fn check() -> (DiagnosticResult, Vec<PortResult>) {
-    let mut results = Vec::new();
-
-    let mut handles = Vec::new();
-    for (port, service, hosts) in PORT_TESTS {
-        let port = *port;
-        let service = service.to_string();
-        let hosts: &'static [&'static str] = hosts;
-        handles.push(tokio::spawn(async move {
-            test_port_multi(hosts, port, &service).await
-        }));
-    }
-
-    for handle in handles {
-        if let Ok(result) = handle.await {
-            results.push(result);
-        }
-    }
+    // Preserve report order while keeping the checks scoped to the scan.
+    // On cancellation no detached task continues retrying a connection.
+    let results = futures_util::future::join_all(
+        PORT_TESTS
+            .iter()
+            .map(|&(port, service, hosts)| test_port_multi(hosts, port, service)),
+    )
+    .await;
 
     let result = ports_verdict(&results);
 
@@ -117,24 +108,7 @@ fn ports_verdict(results: &[PortResult]) -> DiagnosticResult {
 /// wins. Each endpoint gets two attempts (transient SYN loss shouldn't mark a
 /// port blocked).
 async fn test_port_multi(hosts: &'static [&'static str], port: u16, service: &str) -> PortResult {
-    let attempts =
-        futures_util::future::join_all(hosts.iter().map(|host| test_endpoint(host, port))).await;
-
-    // Prefer the first successful endpoint; else Blocked if any endpoint
-    // resolved; else Unresolved.
-    let mut decided: Option<(usize, EndpointOutcome)> = None;
-    for (i, outcome) in attempts.iter().enumerate() {
-        match outcome {
-            EndpointOutcome::Open(latency) => {
-                decided = Some((i, EndpointOutcome::Open(*latency)));
-                break;
-            }
-            EndpointOutcome::Blocked if decided.is_none() => {
-                decided = Some((i, EndpointOutcome::Blocked));
-            }
-            _ => {}
-        }
-    }
+    let decided = first_open(hosts.iter().map(|host| test_endpoint(host, port))).await;
 
     match decided {
         Some((i, EndpointOutcome::Open(latency))) => PortResult {
@@ -162,6 +136,28 @@ async fn test_port_multi(hosts: &'static [&'static str], port: u16, service: &st
             latency_ms: None,
         },
     }
+}
+
+/// A successful connection settles this service. Only negative results need
+/// every endpoint. Preserve the configured endpoint order for failures.
+async fn first_open(
+    probes: impl Iterator<Item = impl std::future::Future<Output = EndpointOutcome>>,
+) -> Option<(usize, EndpointOutcome)> {
+    use futures_util::{stream::FuturesUnordered, StreamExt};
+
+    let mut pending: FuturesUnordered<_> = probes
+        .enumerate()
+        .map(|(index, probe)| async move { (index, probe.await) })
+        .collect();
+    let mut blocked: Option<usize> = None;
+    while let Some((index, outcome)) = pending.next().await {
+        match outcome {
+            EndpointOutcome::Open(_) => return Some((index, outcome)),
+            EndpointOutcome::Blocked => blocked = Some(blocked.map_or(index, |old| old.min(index))),
+            EndpointOutcome::Unresolved => {}
+        }
+    }
+    blocked.map(|index| (index, EndpointOutcome::Blocked))
 }
 
 enum EndpointOutcome {
@@ -228,6 +224,44 @@ mod tests {
                 None
             },
         }
+    }
+
+    #[tokio::test]
+    async fn successful_service_drops_a_stalled_sibling() {
+        let (tx, rx) = tokio::sync::oneshot::channel::<()>();
+        let probes = [Some(tx), None].into_iter().map(|sender| async move {
+            if let Some(sender) = sender {
+                let _keep_alive = sender;
+                std::future::pending().await
+            } else {
+                EndpointOutcome::Open(4.0)
+            }
+        });
+        let result = tokio::time::timeout(Duration::from_secs(1), first_open(probes))
+            .await
+            .unwrap();
+        assert!(matches!(result, Some((1, EndpointOutcome::Open(4.0)))));
+        assert!(rx.await.is_err());
+    }
+
+    #[tokio::test]
+    async fn negative_results_wait_for_all_endpoints_and_keep_host_order() {
+        use EndpointOutcome::*;
+        let choose =
+            |values: [EndpointOutcome; 2]| first_open(values.into_iter().map(std::future::ready));
+        assert!(matches!(
+            choose([Blocked, Open(2.0)]).await,
+            Some((1, Open(2.0)))
+        ));
+        assert!(matches!(
+            choose([Unresolved, Blocked]).await,
+            Some((1, Blocked))
+        ));
+        assert!(matches!(
+            choose([Blocked, Blocked]).await,
+            Some((0, Blocked))
+        ));
+        assert!(choose([Unresolved, Unresolved]).await.is_none());
     }
 
     #[test]

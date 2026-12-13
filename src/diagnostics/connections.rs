@@ -33,8 +33,12 @@ pub async fn collect_with_cache(cache: &SharedCache) -> Option<Vec<ConnectionEnt
         }
     }
 
-    // Linux uses `ss`, not netstat -ano, so always falls through
-    let _ = cache;
+    #[cfg(target_os = "linux")]
+    if let Some(table) = &cache.netstat {
+        return Some(super::linux_sockets::connections(
+            table.lines.iter().map(String::as_str),
+        ));
+    }
     collect().await
 }
 
@@ -92,23 +96,8 @@ fn parse_windows_connections(
 
 #[cfg(windows)]
 async fn collect_windows() -> Option<Vec<ConnectionEntry>> {
-    use sysinfo::System;
-
-    let mut cmd = crate::platform::system_command("netstat");
-    cmd.args(["-ano"]);
-    let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    let lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
-
-    let mut sys = System::new();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    let mut process_map = std::collections::HashMap::new();
-    for (pid, process) in sys.processes() {
-        process_map.insert(pid.as_u32(), process.name().to_string_lossy().to_string());
-    }
-
-    Some(parse_windows_connections(&lines, &process_map))
+    let table = super::shared_cache::fetch_netstat().await?;
+    Some(parse_windows_connections(&table.lines, &table.process_map))
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -231,48 +220,11 @@ async fn collect_linux() -> Option<Vec<ConnectionEntry>> {
     cmd.args(["-tupn"]);
     let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
 
+    if !output.status.success() {
+        return None;
+    }
     let text = String::from_utf8_lossy(&output.stdout);
-    let mut entries = Vec::new();
-
-    for line in text.lines().skip(1) {
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() >= 5 {
-            let (pid, pname) = parse_ss_process(parts.get(6).unwrap_or(&""));
-
-            entries.push(ConnectionEntry {
-                protocol: parts[0].to_uppercase(),
-                local_addr: parts[4].to_string(),
-                remote_addr: parts.get(5).unwrap_or(&"*:*").to_string(),
-                state: parts[1].to_string(),
-                pid,
-                process_name: pname,
-            });
-        }
-    }
-
-    Some(entries)
-}
-
-#[cfg(target_os = "linux")]
-fn parse_ss_process(s: &str) -> (Option<u32>, Option<String>) {
-    // Format: users:(("process",pid=1234,fd=5))
-    if let Some(start) = s.find("pid=") {
-        let after = &s[start + 4..];
-        let pid_str: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
-        let pid = pid_str.parse().ok();
-
-        let pname = if let Some(name_start) = s.find("((\"") {
-            let after = &s[name_start + 3..];
-            let name: String = after.chars().take_while(|c| *c != '"').collect();
-            Some(name)
-        } else {
-            None
-        };
-
-        (pid, pname)
-    } else {
-        (None, None)
-    }
+    Some(super::linux_sockets::connections(text.lines().skip(1)))
 }
 
 #[cfg(test)]

@@ -233,6 +233,10 @@ Open `nd300 config` or `nd300 --config` to set the technician display, character
 
 On Apple Silicon and Intel Macs, technician mode reads the connected Wi-Fi radio using CoreWLAN. The Wi-Fi section can show the noise floor in dBm and signal-to-noise ratio in dB. Network names follow macOS privacy settings. UDP and ICMP counters can appear independently when macOS withholds TCP totals. If the system socket table is unavailable, listener and connection-state readings cover sockets visible to the current user.
 
+For each outbound service, the report shows the first destination that connects. It waits for both destinations before reporting a failure. Technician mode runs the full packet-loss, route and path MTU checks alongside other lightweight checks. Speed and bufferbloat tests run separately.
+
+Windows collects driver details in parallel and looks up the names of programs using sockets. Linux uses one socket table for connections, listeners and TCP counts when available. Its Wi-Fi check uses NetworkManager’s current access point list without starting a scan, so signal readings may reflect the last refresh.
+
 An unavailable ping tool or an incomplete probe is labeled in the readings. A bufferbloat grade needs observed traffic and latency in both load directions. A deadline preserves completed sections and lists unfinished checks. Changes to the observed network path interrupt measurements that span the change.
 
 ## Example Output

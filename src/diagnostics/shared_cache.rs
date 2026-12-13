@@ -14,7 +14,7 @@ pub struct SharedCache {
     pub gateway_ip: Option<String>,
 }
 
-/// Parsed `netstat -ano` output plus PID-to-process-name map.
+/// Socket table lines (ss on Linux, netstat elsewhere) and Windows process names.
 pub struct NetstatCache {
     pub lines: Vec<String>,
     pub process_map: HashMap<u32, String>,
@@ -78,25 +78,38 @@ async fn fetch_macos_lsof_tcp_lines() -> Option<Vec<String>> {
 // ── Netstat ────────────────────────────────────────────────────────────────
 
 #[cfg(windows)]
-async fn fetch_netstat() -> Option<NetstatCache> {
-    use sysinfo::System;
+pub(super) async fn fetch_netstat() -> Option<NetstatCache> {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
     let mut cmd = crate::platform::system_command("netstat");
     cmd.args(["-ano"]);
     let output = super::topology::observe(cmd, super::util::QUICK).await?;
+    if !output.status.success() {
+        return None;
+    }
 
     let text = String::from_utf8_lossy(&output.stdout);
-    let lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
-
-    // Build PID->process-name map from a single sysinfo refresh
-    let process_map = tokio::task::spawn_blocking(|| {
+    let lines: Vec<String> = text.lines().map(str::to_owned).collect();
+    // Only socket owners need a name. Do not query CPU, disk, memory or
+    // executable paths for every process on the workstation.
+    let mut owners: Vec<_> = lines
+        .iter()
+        .filter_map(|line| line.split_whitespace().next_back()?.parse::<u32>().ok())
+        .map(Pid::from_u32)
+        .collect();
+    owners.sort_unstable();
+    owners.dedup();
+    let process_map = tokio::task::spawn_blocking(move || {
         let mut sys = System::new();
-        sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-        let mut map = HashMap::new();
-        for (pid, process) in sys.processes() {
-            map.insert(pid.as_u32(), process.name().to_string_lossy().to_string());
-        }
-        map
+        sys.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&owners),
+            false,
+            ProcessRefreshKind::new(),
+        );
+        sys.processes()
+            .iter()
+            .map(|(pid, process)| (pid.as_u32(), process.name().to_string_lossy().into_owned()))
+            .collect()
     })
     .await
     .unwrap_or_default();
@@ -138,17 +151,20 @@ pub(super) async fn fetch_netstat() -> Option<NetstatCache> {
 
 #[cfg(target_os = "linux")]
 async fn fetch_netstat() -> Option<NetstatCache> {
-    // Linux modules use `ss` and `netstat -an`, not `netstat -ano`.
-    // We still fetch `netstat -an` for connection_states.
-    let mut cmd = crate::platform::system_command("netstat");
-    cmd.args(["-an"]);
+    // One numeric TCP/UDP table covers connected sockets, listeners and
+    // kernel TCP states. If unavailable, retain the narrower standalone probes.
+    let mut cmd = crate::platform::system_command("ss");
+    cmd.arg("-tuanp");
     let output = super::topology::observe(cmd, super::util::QUICK).await?;
-
+    if !output.status.success() {
+        return None;
+    }
     let text = String::from_utf8_lossy(&output.stdout);
-    let lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
-
+    if !text.lines().next()?.starts_with("Netid") {
+        return None;
+    }
     Some(NetstatCache {
-        lines,
+        lines: text.lines().skip(1).map(str::to_owned).collect(),
         process_map: HashMap::new(),
     })
 }
@@ -169,4 +185,50 @@ async fn fetch_ipconfig() -> Option<IpconfigCache> {
 async fn fetch_ipconfig() -> Option<IpconfigCache> {
     // ipconfig /all is Windows-only; other platforms don't use it
     None
+}
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod tests {
+    use super::*;
+    use crate::diagnostics::{connection_states, connections, listening_ports};
+    use std::net::{TcpListener, TcpStream};
+
+    #[tokio::test]
+    async fn one_native_table_reports_the_loopback_owner_and_connection() {
+        // Minimal Linux images may omit iproute2. The native Linux CI runner
+        // must exercise the actual command, as must Windows with netstat.
+        #[cfg(target_os = "linux")]
+        if !std::path::Path::new(crate::platform::system_command("ss").as_std().get_program())
+            .is_file()
+        {
+            assert!(
+                std::env::var_os("GITHUB_ACTIONS").is_none(),
+                "CI requires ss"
+            );
+            return;
+        }
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let client = TcpStream::connect(address).unwrap();
+        let (_server, _) = listener.accept().unwrap();
+        let cache = SharedCache {
+            netstat: Some(fetch_netstat().await.expect("native socket table")),
+            macos_lsof_tcp: None,
+            ipconfig: None,
+            sysinfo_networks: None,
+            gateway_ip: None,
+        };
+        let ports = listening_ports::collect_with_cache(&cache).await.unwrap();
+        assert!(ports.iter().any(|p| p.port == address.port()
+            && p.pid == Some(std::process::id())
+            && p.process_name.as_deref().is_some_and(|s| !s.is_empty())));
+        let active = connections::collect_with_cache(&cache).await.unwrap();
+        let local = client.local_addr().unwrap().to_string();
+        assert!(active
+            .iter()
+            .any(|c| c.local_addr == local && c.remote_addr == address.to_string()));
+        let states = connection_states::collect_with_cache(&cache).await.unwrap();
+        assert!(states.established >= 2 && states.listen >= 1);
+    }
 }

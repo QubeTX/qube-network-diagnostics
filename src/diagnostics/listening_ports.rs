@@ -29,7 +29,12 @@ pub async fn collect_with_cache(cache: &SharedCache) -> Option<Vec<ListeningPort
         }
     }
 
-    let _ = cache;
+    #[cfg(target_os = "linux")]
+    if let Some(table) = &cache.netstat {
+        return Some(super::linux_sockets::listeners(
+            table.lines.iter().map(String::as_str),
+        ));
+    }
     collect().await
 }
 
@@ -92,23 +97,8 @@ fn parse_windows_listeners(
 
 #[cfg(windows)]
 async fn collect_windows() -> Option<Vec<ListeningPort>> {
-    use sysinfo::System;
-
-    let mut cmd = crate::platform::system_command("netstat");
-    cmd.args(["-ano"]);
-    let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
-
-    let text = String::from_utf8_lossy(&output.stdout);
-    let lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
-
-    let mut sys = System::new();
-    sys.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
-    let mut process_map = std::collections::HashMap::new();
-    for (pid, process) in sys.processes() {
-        process_map.insert(pid.as_u32(), process.name().to_string_lossy().to_string());
-    }
-
-    Some(parse_windows_listeners(&lines, &process_map))
+    let table = super::shared_cache::fetch_netstat().await?;
+    Some(parse_windows_listeners(&table.lines, &table.process_map))
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -185,38 +175,15 @@ async fn collect_linux() -> Option<Vec<ListeningPort>> {
     cmd.args(["-tulnp"]);
     let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
 
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut ports = Vec::new();
-
-    for line in text.lines().skip(1) {
-        if !line.contains("LISTEN") && !line.contains("UNCONN") {
-            continue;
-        }
-        let parts: Vec<&str> = line.split_whitespace().collect();
-        if parts.len() >= 5 {
-            if let Some((addr, port)) = parse_addr_port(parts[4]) {
-                let (pid, pname) = if parts.len() > 6 {
-                    parse_ss_process(parts[6])
-                } else {
-                    (None, None)
-                };
-
-                ports.push(ListeningPort {
-                    protocol: parts[0].to_uppercase(),
-                    address: addr,
-                    port,
-                    pid,
-                    process_name: pname,
-                });
-            }
-        }
+    if !output.status.success() {
+        return None;
     }
-
-    Some(ports)
+    let text = String::from_utf8_lossy(&output.stdout);
+    Some(super::linux_sockets::listeners(text.lines().skip(1)))
 }
 
 #[cfg(any(windows, target_os = "linux", test))]
-fn parse_addr_port(s: &str) -> Option<(String, u16)> {
+pub(super) fn parse_addr_port(s: &str) -> Option<(String, u16)> {
     // Handle [::]:port and addr:port
     if let Some(bracket_end) = s.rfind("]:") {
         let addr = s[..bracket_end + 1].to_string();
@@ -229,22 +196,6 @@ fn parse_addr_port(s: &str) -> Option<(String, u16)> {
         Some((addr, port))
     } else {
         None
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn parse_ss_process(s: &str) -> (Option<u32>, Option<String>) {
-    if let Some(start) = s.find("pid=") {
-        let after = &s[start + 4..];
-        let pid_str: String = after.chars().take_while(|c| c.is_ascii_digit()).collect();
-        let pid = pid_str.parse().ok();
-        let pname = s.find("((\"").map(|ns| {
-            let after = &s[ns + 3..];
-            after.chars().take_while(|c| *c != '"').collect()
-        });
-        (pid, pname)
-    } else {
-        (None, None)
     }
 }
 

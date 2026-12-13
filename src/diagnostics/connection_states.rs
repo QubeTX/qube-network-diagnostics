@@ -2,7 +2,7 @@ use serde::Serialize;
 
 use super::shared_cache::SharedCache;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct ConnectionStates {
     pub established: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -21,6 +21,11 @@ pub struct ConnectionStates {
 
 pub async fn collect_with_cache(cache: &SharedCache) -> Option<ConnectionStates> {
     if let Some(ref nc) = cache.netstat {
+        #[cfg(target_os = "linux")]
+        return Some(super::linux_sockets::states(
+            nc.lines.iter().map(String::as_str),
+        ));
+        #[cfg(not(target_os = "linux"))]
         return Some(parse_connection_states(&nc.lines));
     }
     #[cfg(target_os = "macos")]
@@ -116,6 +121,9 @@ pub async fn collect() -> Option<ConnectionStates> {
         let mut cmd = crate::platform::system_command("netstat");
         cmd.args(["-an"]);
         let output = super::util::run_with_timeout(cmd, super::util::QUICK).await?;
+        if !output.status.success() {
+            return None;
+        }
         let lines = String::from_utf8_lossy(&output.stdout)
             .lines()
             .map(str::to_owned)

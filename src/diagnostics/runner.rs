@@ -234,20 +234,28 @@ async fn collect_sections(
         .await;
     }
     if let Some(tech) = &mut r.technician {
-        if let Some(adapters) = &mut r.adapter_details {
-            adapters::enrich_driver_info(adapters).await;
-            progress.publish("adapters", Some(&r.adapters), adapters);
-        }
-        let cache = shared_cache::SharedCache::from_snapshot(snapshot.native().await).await;
-        Box::pin(collect_deep(
-            config,
-            &cache,
-            r.public_ip_details.as_ref(),
-            path,
-            progress,
-            tech,
-        ))
-        .await;
+        // Slow WMI driver metadata must not hold up the actual measurements.
+        // Both branches remain owned by the scan and share its deadline.
+        tokio::join!(
+            async {
+                if let Some(adapters) = &mut r.adapter_details {
+                    adapters::enrich_driver_info(adapters).await;
+                    progress.publish("adapters", Some(&r.adapters), adapters);
+                }
+            },
+            async {
+                let cache = shared_cache::SharedCache::from_snapshot(snapshot.native().await).await;
+                Box::pin(collect_deep(
+                    config,
+                    &cache,
+                    r.public_ip_details.as_ref(),
+                    path,
+                    progress,
+                    tech,
+                ))
+                .await;
+            }
+        );
     }
 }
 
@@ -350,9 +358,8 @@ async fn collect_deep(
         section!(dns_benchmark, Some(path), dns_benchmark::collect()),
         section!(captive_portal, Some(path), captive_portal::collect()),
         section!(clock_sync, Some(path), ntp::collect()),
-    );
-    // Latency-sensitive probes precede any saturating bufferbloat traffic.
-    tokio::join!(
+        // These long probes need no results from the checks above. Keep
+        // them between the speed test and the separate bufferbloat load.
         section!(route_path, Some(path), route_path::collect()),
         section!(packet_loss, Some(path), packet_loss::collect()),
         section!(path_mtu, Some(path), mtu::probe_path_mtu()),
