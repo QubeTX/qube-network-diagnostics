@@ -12,6 +12,7 @@ on:
       - 'scripts/verify-ci-evidence.py'
       - 'scripts/test_ci_evidence.py'
       - 'scripts/windows-origin-matrix.ps1'
+      - 'scripts/install-cargo-dist.sh'
       - 'scripts/msi-action-timing.ps1'
       - 'scripts/test-msi-action-timing.ps1'
       - 'scripts/harden-cargo-dist-windows-installer.ps1'
@@ -65,6 +66,12 @@ jobs:
       version: ${{ steps.metadata.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+      - name: Exercise the verified cargo-dist ZIP on the Windows release image
+        shell: bash
+        run: |
+          tool_home=$(mktemp -d)
+          CARGO_HOME="$tool_home" GITHUB_PATH="" bash scripts/install-cargo-dist.sh
+          test "$("$tool_home/bin/dist.exe" --version)" = "cargo-dist 0.31.0"
       - name: Verify MSI action timing parser
         shell: pwsh
         run: ./scripts/test-msi-action-timing.ps1

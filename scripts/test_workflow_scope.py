@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FULL_ONLY = "${{ needs.changes.result == 'success' && needs.changes.outputs.docs_only != 'true' }}"
 WINDOWS_EXISTING_PATHS = {
     ".github/workflows/windows-origin-matrix.yml",
-    "scripts/windows-origin-matrix.ps1",
+    "scripts/windows-origin-matrix.ps1", "scripts/install-cargo-dist.sh",
     "scripts/msi-action-timing.ps1", "scripts/test-msi-action-timing.ps1",
     "scripts/harden-cargo-dist-windows-installer.ps1",
     "scripts/test-harden-cargo-dist-windows-installer.ps1",
