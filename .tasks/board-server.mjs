@@ -15,6 +15,7 @@
 // Paths resolve from THIS file's directory (the `.tasks/` folder), so it works no
 // matter what cwd node is invoked from (e.g. a hook fired from the repo root).
 
+import './board-records.js';
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
@@ -26,12 +27,22 @@ import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-const TASKS_DIR = path.dirname(fileURLToPath(import.meta.url));
+import { primaryProject, localActivity, sessionInfo } from './board-project.mjs';
+
+const BUNDLE_DIR = path.dirname(fileURLToPath(import.meta.url));
+const CHECKOUT = path.dirname(BUNDLE_DIR);
+const TASKS_DIR = path.basename(BUNDLE_DIR) === '.tasks'
+  ? path.join(primaryProject(CHECKOUT), '.tasks') : BUNDLE_DIR;
+if (BUNDLE_DIR !== TASKS_DIR && !fs.existsSync(path.join(TASKS_DIR,'TASKS.md'))) {
+  console.error('Shared task board unavailable. Run setup in this checkout to reconnect.');
+  process.exit(1);
+}
 const TASKS_MD = path.join(TASKS_DIR, 'TASKS.md');
 const MILESTONES_MD = path.join(TASKS_DIR, 'MILESTONES.md');
 const CLAUDE_MD = path.join(TASKS_DIR, 'CLAUDE.md');
 const MEMORY_DIR = path.join(TASKS_DIR, 'memory');
 const TASK_DETAIL_DIR = path.join(TASKS_DIR, 'tasks'); // per-task detail files: tasks/<id>.md
+const TASK_DETAIL_TOMBSTONE_DIR = path.join(TASKS_DIR, '.task-detail-tombstones');
 const MILESTONE_DETAIL_DIR = path.join(TASKS_DIR, 'milestones'); // per-milestone detail files: milestones/<id>.md
 const SECURE_DIR_NAME = 'secure'; // .tasks/secure — never served, never watched (secrets; see tasks-memory)
 const CONFIG_FILE = path.join(TASKS_DIR, 'config.json'); // setup-owned; served read-only at /api/config
@@ -52,49 +63,102 @@ const PACKAGE_JSON = path.join(TASKS_DIR, 'package.json');
 const PACKAGE_LOCK = path.join(TASKS_DIR, 'package-lock.json');
 const MANIFEST_FILE = path.join(TASKS_DIR, '.install-manifest.json');    // exhaustive record of what install did — read by /tasks-remove
 
-// Makira (the SHAUGHV body face) is a COMMERCIAL license — never bundled/mirrored. It loads
-// from the CDN when reachable and otherwise falls back to the system font stack; the board's
-// Slot Roll + FLIP motion is glyph-agnostic, so behaviour is identical either way.
-const MAKIRA_NOTE = 'Makira (the SHAUGHV body typeface) is under a commercial license and is never bundled or mirrored — it loads from the CDN when reachable and otherwise falls back to the system font stack. Behaviour is identical regardless.';
+const FONT_NOTE = 'Makira titles, Geist interface text, and Geist Mono metadata are bundled for offline use.';
+// These directories were owned by the pre-1.1.1 installer. They are no longer runtime inputs,
+// so a newer install removes them from the system-owned .tasks/vendor cache before provisioning.
+const RETIRED_VENDOR_DIRS = ['fonts/ibm-plex-mono', 'fonts/unbounded', 'fonts/gail-rock'];
 
 // Every vendored asset, keyed by its path relative to vendor/. Each declares the sources it
 // can come from, in tier order: `npm` (full) → `cdn` (vendor) → shipped plugin copy (shipped).
-// `sha256` is verified on every fetched/copied byte (integrity + version-pin); a `null`/absent
-// sha means "presence is enough" (generated text like fonts.css). The pins are byte-exact to the
-// files shipped under skills/tasks-start/assets/vendor/ and to the CDN/npm artefacts they mirror.
+// `sha256` is verified on every fetched/copied byte (integrity + version-pin). The pins are
+// byte-exact to the files shipped under skills/tasks-start/assets/vendor/ and, where declared,
+// to the CDN/npm artefacts they mirror.
 const PINNED = {
+  'shaughv-loader.js': {
+    sha256: '9388d150e46af0bc34711bf3f03f39ff35f35d0163281ffb1b8fbc67113fdded',
+    cdn: 'https://cdn.shaughv.com/js/shaughv-loader.js',
+  },
+  'fonts/makira/Makira-Light.woff2': {
+    sha256: 'e5f82f4f4e8c7fe8fa982487dc5003bc55d87d34e4fbc05e4748555c3f0c2570',
+    cdn: 'https://cdn.shaughv.com/fonts/makira/woff2/Makira-Light.woff2',
+  },
   'anime.min.js': {
     sha256: 'b5ce1be3c3f530f192e0f2571d1942846096d66119cbada34bfdc912c4873f35',
     npm: { pkg: 'animejs', version: '3.2.2', file: path.join('animejs', 'lib', 'anime.min.js') },
     cdn: 'https://cdn.jsdelivr.net/npm/animejs@3.2.2/lib/anime.min.js',
   },
   'animated-brand-mark.js': {
-    sha256: 'f56628c010793a65e618f05b142fd54a7b66b6217c999fe88a2302e160755eb6',
+    sha256: '5a26d999e3859459b90d0d1d172d8216b1891a7acf1fc4c568ace1f533be1721',
     cdn: 'https://cdn.shaughv.com/js/animated-brand-mark.js',
   },
-  'fonts/ibm-plex-mono/IBMPlexMono-Regular.woff2': {
-    sha256: '0af5656d2fffe95cd621959a684dcfe69e14d851b79b5980340bd012fb075c79',
-    cdn: 'https://cdn.shaughv.com/fonts/ibm-plex-mono/woff2/IBMPlexMono-Regular.woff2',
+  'fonts/makira/Makira-Regular.woff2': {
+    sha256: 'ddc9e90daf8f3891e9deb2b37cf9010d644348fb04beb4c2ccb94080a5d7b10c',
+    cdn: 'https://cdn.shaughv.com/fonts/makira/woff2/Makira-Regular-ddc9e90daf8f.woff2',
   },
-  'fonts/ibm-plex-mono/IBMPlexMono-Medium.woff2': {
-    sha256: 'ad59ae21754cc7405f7e73838c8e21f253d96191ea7f7b6297a88b2086b037f1',
-    cdn: 'https://cdn.shaughv.com/fonts/ibm-plex-mono/woff2/IBMPlexMono-Medium.woff2',
+  'fonts/makira/Makira-Medium.woff2': {
+    sha256: 'da5b76677f36136c9a29ba0657bf410e69a9e1afadce7ea1311d2b2ec7de3198',
+    cdn: 'https://cdn.shaughv.com/fonts/makira/woff2/Makira-Medium-da5b76677f36.woff2',
   },
-  'fonts/ibm-plex-mono/IBMPlexMono-SemiBold.woff2': {
-    sha256: 'a7cc7bc1d6e178820edf6374e84edc10271ccca981961ab49ae6a47fc761e8e5',
-    cdn: 'https://cdn.shaughv.com/fonts/ibm-plex-mono/woff2/IBMPlexMono-SemiBold.woff2',
+  'fonts/makira/Makira-SemiBold.woff2': {
+    sha256: '2c6dd3129c4f94ec8948af3bfbbd4f0108c31d3357ebf85c3174c43a655c2987',
+    cdn: 'https://cdn.shaughv.com/fonts/makira/woff2/Makira-SemiBold-2c6dd3129c4f.woff2',
   },
-  'fonts/unbounded/Unbounded-Regular.woff2': {
-    sha256: '0b07919a70db342cbeaf0e8f6d788600e597f44541c9ad7ea8715a1c75e89d00',
-    cdn: 'https://cdn.shaughv.com/fonts/unbounded/woff2/Unbounded-Regular.woff2',
+  'fonts/makira/Makira-Bold.woff2': {
+    sha256: 'bd6f8f7a42d18f48408f12aa347d2a7cab1d88f2949015a0c3ea4182751c17c1',
+    cdn: 'https://cdn.shaughv.com/fonts/makira/woff2/Makira-Bold-bd6f8f7a42d1.woff2',
   },
-  'fonts/unbounded/Unbounded-Bold.woff2': {
-    sha256: '160dc6b33e738a7480c13f5f06a549c560ff2dd2a4eebc48639d650ba5c05fb9',
-    cdn: 'https://cdn.shaughv.com/fonts/unbounded/woff2/Unbounded-Bold.woff2',
+  'fonts/geist/Geist-Variable.woff2': {
+    sha256: '5c5588027e59e74e205b9d6c7fd877b261091cee367f6bb3a8d505da14cae512',
+    cdn: 'https://cdn.shaughv.com/fonts/geist/variable/Geist-Variable.woff2',
   },
-  // Generated stylesheet — no remote source, no sha pin (its bytes reference the local /vendor
-  // URLs above with a CDN fallback). Always copied from the shipped plugin bundle when present.
-  'fonts.css': { shippedOnly: true },
+  'fonts/geist/OFL.txt': {
+    sha256: 'c683bfbcc7e087f5d37a54ef628f10387c451a83ddc459b151403a164ac46c90',
+    cdn: 'https://cdn.shaughv.com/fonts/geist/OFL.txt',
+  },
+  'fonts/geist/LICENSE.txt': {
+    sha256: 'd857769f7100c5a71b51f8a9fcfab60638649ac9f5b89200d1a46be1795343b3',
+    cdn: 'https://cdn.shaughv.com/fonts/geist/LICENSE.txt',
+  },
+  'fonts/geist-mono/GeistMono-Variable.woff2': {
+    sha256: 'cf5bf55f69e043b1ecf04b0719119b7298e94add67ebcaa709a925b945b46b25',
+    cdn: 'https://cdn.shaughv.com/fonts/geist-mono/variable/GeistMono-Variable.woff2',
+  },
+  'fonts/geist-mono/OFL.txt': {
+    sha256: 'c683bfbcc7e087f5d37a54ef628f10387c451a83ddc459b151403a164ac46c90',
+    cdn: 'https://cdn.shaughv.com/fonts/geist-mono/OFL.txt',
+  },
+  'fonts/geist-mono/LICENSE.txt': {
+    sha256: 'e8bb648d25559bba6170ac9519602991c90b08aab6ec4bda3566f8d81b2168cb',
+    cdn: 'https://cdn.shaughv.com/fonts/geist-mono/LICENSE.txt',
+  },
+  'brand/shaughv/components.css': {
+    sha256: '0a014865c0ead102d9f8c243e4e607985325e54afb847cda130509e484661395',
+    cdn: 'https://cdn.shaughv.com/brand/shaughv/components.css',
+  },
+  'brand/shaughv/favicons/SHAUGHV-Favicon-Dark.svg': {
+    sha256: 'da9406c8ddb8430cf13d031f1e49f9ca81db66794d5c893047158878a107d517',
+    cdn: 'https://cdn.shaughv.com/brand/shaughv/favicons/SHAUGHV-Favicon-Dark.svg',
+  },
+  'brand/shaughv/favicons/SHAUGHV-Favicon-Light.svg': {
+    sha256: '38daa7f62cd50f000a79f89fbd39a71d6952bc95bb12d9e17c7c9e1bb3edf278',
+    cdn: 'https://cdn.shaughv.com/brand/shaughv/favicons/SHAUGHV-Favicon-Light.svg',
+  },
+  'brand/shaughv/logos/footer-wordmark-3a434d1a6202.svg': {
+    sha256: '3a434d1a620237aa3c2176e8872cce60edf87183e68799cacdc8e89d40f58846',
+    cdn: 'https://cdn.shaughv.com/brand/shaughv/logos/footer-wordmark-3a434d1a6202.svg',
+  },
+  'brand/crests/Shaughnessy-Crest-Footer.svg': {
+    sha256: '0f79a4229e82d9a0ae1906809adbfe3927692d76e680a2f6b479b93352dff1bf',
+    cdn: 'https://cdn.shaughv.com/brand/crests/Shaughnessy-Crest-Footer.svg',
+  },
+  'js/shaughv-cursor.js': {
+    sha256: '6a2a824471355378d7dd03d63fc7ff0ec9c26369b072caae44349f16b99a11a8',
+    cdn: 'https://cdn.shaughv.com/js/shaughv-cursor.js?v=2026-10-21.4',
+  },
+  'js/shaughv-dropdown.js': {
+    sha256: 'c127cc9b2246593cdcf4dfce07167c7d7d2ab08a601f82d989b13bbbab7c0b4d',
+    cdn: 'https://cdn.shaughv.com/js/shaughv-dropdown.js?v=2026-10-21.2',
+  },
 };
 
 const STATIC_MIME = {
@@ -122,6 +186,57 @@ function writeJsonSafe(file, obj) {
 
 async function fileMtimeMs(file) {
   try { return Math.floor((await fsp.stat(file)).mtimeMs); } catch { return 0; }
+}
+
+async function readOptionalUtf8(file) {
+  try {
+    return await fsp.readFile(file, 'utf8');
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return '';
+    throw error;
+  }
+}
+
+async function unlinkOptional(file) {
+  try {
+    await fsp.unlink(file);
+  } catch (error) {
+    if (!error || error.code !== 'ENOENT') throw error;
+  }
+}
+
+function taskStates(markdown) {
+  const states = new Map();
+  for (const line of markdown.split(/\r?\n/)) {
+    const match = line.match(/^- \[([ xX])\]\s+.*#([0-9a-z]{2,8})\s*$/);
+    if (match) states.set(match[2].toLowerCase(), match[1] === ' ' ? 'open' : 'checked');
+  }
+  return states;
+}
+
+function completionBlocker(board, id, detail) {
+  const states = taskStates(board);
+  const lines = board.split(/\r?\n/);
+  const row = lines.findIndex(line => line.startsWith('- [') && line.trimEnd().endsWith('#' + id));
+  if (row < 0) return 'Create the open task before completing it.';
+  const needs = lines[row].match(/\(needs\s+([^)]+)\)/i)?.[1].match(/[0-9a-z]{2,}/gi) || [];
+  if (needs.some(key => states.get(key.toLowerCase()) !== 'checked')) return 'Finish the prerequisites first.';
+  for (const line of lines.slice(row + 1)) {
+    if (/^(?:## |-[ \t])/.test(line)) break;
+    if (/^\s+-\s+\[ \]/.test(line)) return 'Finish all open subtasks first.';
+  }
+  for (const part of globalThis.ShaughvTaskRecords.sections(detail)) {
+    if (part.name.toLowerCase() !== 'verification') continue;
+    const text = detail.slice(part.start, part.end);
+    if (/^-\s+\[ \]/m.test(text)) return 'Success criteria remain open.';
+    const waived = text.split(/\r?\n/).filter(line => /^-\s+\[~\]/.test(line));
+    if (waived.some(line => !/\(waived\s+\d{4}-\d{2}-\d{2}\s+[—-]\s+[^:()]+:\s*[^()\s][^()]*\)\s*$/i.test(line))) return 'A waiver needs a dated decision, author and reason.';
+  }
+  return '';
+}
+
+function taskLineIsChecked(markdown, id) {
+  return taskStates(markdown).get(id) === 'checked';
 }
 
 function pidAlive(pid) {
@@ -156,6 +271,16 @@ function sameRoot(a, b) {
   if (!a || !b) return false;
   const norm = (p) => (process.platform === 'win32' ? String(p).toLowerCase() : String(p));
   return norm(a) === norm(b);
+}
+
+function boardIdentity() {
+  const root = boardRoot();
+  const normalized = process.platform === 'win32' ? root.toLowerCase() : root;
+  return {
+    boardId: crypto.createHash('sha256').update(normalized).digest('hex').slice(0, 16),
+    root,
+    tasksPath: path.join(root, 'TASKS.md'),
+  };
 }
 
 // Resolve "is OUR server already up?" — resolves with the state only when the responder on the
@@ -232,16 +357,96 @@ function resolveMemoryPath(relPath) {
 async function serve({ open = false, port: requested } = {}) {
   const port = await findFreePort(requested || DEFAULT_PORT);
   const sseClients = new Set();
-  let lastSelfWrite = 0; // suppress echo of our own writes
+  const lastSelfWrite = new Map(); // kind → {at, revision}; suppress only its watcher echo
+  const watcherDebounce = new Map();
+  const taskDetailWrites = new Map(); // target → serialized compare-and-write promise
+  let tasksWriteTail = Promise.resolve(); // serialize TASKS.md compare-and-write operations
 
-  function broadcast(kind) {
-    const payload = `event: change\ndata: ${JSON.stringify({ kind, at: Date.now() })}\n\n`;
+  function detailRevision(content) {
+    return crypto.createHash('sha256').update(content, 'utf8').digest('hex');
+  }
+
+  function withTaskDetailWriteLock(target, work) {
+    const previous = taskDetailWrites.get(target) || Promise.resolve();
+    const run = previous.catch(() => {}).then(work);
+    taskDetailWrites.set(target, run);
+    run.finally(() => {
+      if (taskDetailWrites.get(target) === run) taskDetailWrites.delete(target);
+    }).catch(() => {});
+    return run;
+  }
+
+  function withTasksWriteLock(work) {
+    const run = tasksWriteTail.then(work, work);
+    tasksWriteTail = run.catch(() => {});
+    return run;
+  }
+
+  function broadcast(kind, writer = '') {
+    const payload = `event: change\ndata: ${JSON.stringify({
+      kind, at: Date.now(), boardId: boardIdentity().boardId, writer,
+    })}\n\n`;
     for (const res of sseClients) { try { res.write(payload); } catch { /* dropped */ } }
   }
 
+  // A browser write must notify every *other* tab immediately. fs.watch echoes are suppressed
+  // for this kind only; the writing tab already has the state, while sibling tabs need the SSE.
+  function markSelfWrite(kind, writer = '', revision = 0) {
+    lastSelfWrite.set(kind, { at: Date.now(), revision: Number(revision) || 0 });
+    clearTimeout(watcherDebounce.get(kind));
+    watcherDebounce.delete(kind);
+    broadcast(kind, writer);
+  }
+
   function send(res, status, type, body, extra = {}) {
-    res.writeHead(status, { 'Content-Type': type, 'Cache-Control': 'no-store', ...extra });
+    res.writeHead(status, {
+      'Content-Type': type,
+      'Cache-Control': 'no-store',
+      'X-Board-Id': boardIdentity().boardId,
+      ...extra,
+    });
     res.end(body);
+  }
+
+  async function documentRoute(req, res, target, kind, boardIndex = false) {
+    const revisionHeader = boardIndex ? 'X-Board-Revision' : 'X-Detail-Revision';
+    const content = async () => {
+      try { return await fsp.readFile(target, 'utf8'); }
+      catch (e) { if (e.code === 'ENOENT') return boardIndex ? '# Milestones\n' : ''; throw e; }
+    };
+    const headers = async body => ({ [revisionHeader]: detailRevision(body), 'X-Board-Mtime': String(await fileMtimeMs(target)) });
+    if (req.method === 'GET') {
+      const current = await content();
+      return send(res, 200, 'text/markdown; charset=utf-8', current, await headers(current));
+    }
+    const body = req.method === 'DELETE' ? '' : await readBody(req);
+    const mutate = async () => {
+      const current = await content();
+      const previous = await headers(current);
+      const base = req.headers['x-base-revision'];
+      if ((base && base !== previous[revisionHeader]) ||
+          (!base && req.headers['x-base-mtime'] !== undefined && req.headers['x-base-mtime'] !== previous['X-Board-Mtime'])) {
+        return send(res, 409, 'text/markdown; charset=utf-8', current, previous);
+      }
+      if (boardIndex) {
+        const before = taskStates(current);
+        const newlyDone = new Set([...taskStates(body)].filter(([id, state]) =>
+          state === 'checked' && before.get(id) !== 'checked').map(([id]) => id));
+        if (newlyDone.size) {
+          const tasks = await readOptionalUtf8(TASKS_MD);
+          const openChild = tasks.split(/\r?\n/).some(line => /^- \[ \]/.test(line) &&
+            newlyDone.has(line.match(/\(ms\s+#?([a-z0-9]+)\)/i)?.[1].toLowerCase()));
+          if (openChild) return send(res, 422, 'application/json', JSON.stringify({ error: 'Finish the open tasks in this milestone first.' }));
+        }
+      }
+      if (req.method === 'DELETE') await unlinkOptional(target);
+      else writeFileAtomic(target, Buffer.from(body));
+      const updated = await headers(body);
+      markSelfWrite(kind, String(req.headers['x-board-client'] || ''), kind==='milestones' && !boardIndex
+        ? await fileMtimeMs(MILESTONES_MD) : updated['X-Board-Mtime']);
+      return send(res, 200, 'application/json', JSON.stringify({ ok: true, revision: updated[revisionHeader] }), updated);
+    };
+    return withTaskDetailWriteLock(target, () => boardIndex ? withTasksWriteLock(mutate) : mutate());
   }
 
   async function readBody(req) {
@@ -266,22 +471,80 @@ async function serve({ open = false, port: requested } = {}) {
     return out;
   }
 
+  const activity = localActivity(TASKS_DIR, broadcast, writeFileAtomic);
+  let snapshots=new Map();
+  async function highlights() {
+    const files=await fsp.readdir(TASK_DETAIL_DIR,{withFileTypes:true}).catch(()=>[]);
+    const records=[];
+    for (const item of files) {
+      if (!item.isFile() || !/^[0-9a-z]{2,8}\.md$/.test(item.name)) continue;
+      const file=path.join(TASK_DETAIL_DIR,item.name);
+      records.push({file,id:item.name.slice(0,-3),mtime:await fileMtimeMs(file)});
+    }
+    const latest=records.sort((a,b)=>b.mtime-a.mtime).slice(0,30);
+    const next=new Map(), checks={}, updates=[];
+    await Promise.all(latest.map(async ({id,file,mtime})=>{
+      const prior=snapshots.get(id);
+      const record=prior && prior.mtime===mtime ? prior :
+        {mtime,...globalThis.ShaughvTaskRecords.compact(await readOptionalUtf8(file))};
+      next.set(id,record);
+      if(record.checks) checks[id]={total:record.checks,open:record.open};
+      updates.push(...record.updates.map(e=>({...e,id})));
+    }));
+    snapshots=next;
+    return {recent:updates.sort((a,b)=>b.at-a.at).slice(0,16),checks};
+  }
+
   const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, `http://127.0.0.1:${port}`);
       const pathname = url.pathname;
+      const identity = boardIdentity();
+
+      // A current dashboard names the board it expects on every mutation. If a long-lived
+      // localhost tab's port was inherited by another board, fail closed instead of writing
+      // into that other repo. Older dashboards omit the header and remain compatible.
+      const expectedBoardId = String(req.headers['x-expected-board-id'] || '');
+      if (req.method !== 'GET' && req.method !== 'HEAD'
+          && expectedBoardId && expectedBoardId !== identity.boardId) {
+        return send(res, 409, 'application/json', JSON.stringify({
+          error: 'board identity mismatch', expectedBoardId, actualBoardId: identity.boardId,
+        }));
+      }
+
+      if (['/api/project','/api/activity','/api/notice'].includes(pathname)) {
+        if (expectedBoardId !== identity.boardId || req.headers.host !== '127.0.0.1:' + port)
+          return send(res,403,'text/plain','Verify the local board first.');
+        const reply = value => send(res,200,'application/json',JSON.stringify(value));
+        if (req.method==='GET' && pathname==='/api/project') {
+          const [project,notes]=await Promise.all([activity.get(),highlights()]);
+          return reply({...project,...notes});
+        }
+        if (req.method!=='POST') return send(res,405,'text/plain','Unsupported method');
+        const input=JSON.parse(await readBody(req));
+        if (pathname==='/api/notice') return reply(await activity.notice(input));
+        return reply(activity.update(input));
+      }
 
       if (pathname === '/api/ping') {
         // Identity, not just liveness: multiple boards can share one machine, and a port can be
         // inherited by another repo's board. Clients must match `root` before trusting this server.
         return send(res, 200, 'application/json', JSON.stringify({
-          ok: PING_TOKEN, root: boardRoot(), pid: process.pid, port,
+          ok: PING_TOKEN, ...identity, pid: process.pid, port, home: activity.home,
         }));
       }
 
       if (pathname === '/' || pathname === '/index.html' || pathname === '/dashboard.html') {
         const html = await fsp.readFile(DASHBOARD, 'utf8').catch(() => '<h1>dashboard.html missing</h1>');
         return send(res, 200, 'text/html; charset=utf-8', html);
+      }
+
+      if (['/board-records.js','/workspace.js'].includes(pathname) && req.method === 'GET') {
+        return send(res, 200, 'text/javascript; charset=utf-8', await fsp.readFile(path.join(TASKS_DIR, pathname.slice(1))));
+      }
+      if (pathname === '/dashboard.css' && req.method === 'GET') {
+        const css = await fsp.readFile(path.join(TASKS_DIR, 'dashboard.css'), 'utf8');
+        return send(res, 200, 'text/css; charset=utf-8', css, { 'Cache-Control': 'no-store' });
       }
 
       if (pathname === '/board-config.js' && req.method === 'GET') {
@@ -295,58 +558,211 @@ async function serve({ open = false, port: requested } = {}) {
 
       if (pathname === '/api/tasks') {
         if (req.method === 'GET') {
-          const md = await fsp.readFile(TASKS_MD, 'utf8').catch(() => '# Tasks\n');
+          const durable = await readOptionalUtf8(TASKS_MD);
+          const md = durable || '# Tasks\n';
           const mtime = await fileMtimeMs(TASKS_MD);
-          return send(res, 200, 'text/markdown; charset=utf-8', md, { 'X-Board-Mtime': String(mtime) });
+          return send(res, 200, 'text/markdown; charset=utf-8', md, {
+            'X-Board-Mtime': String(mtime),
+            'X-Board-Revision': detailRevision(md),
+          });
         }
         if (req.method === 'POST') {
           const body = await readBody(req);
-          // Optimistic concurrency: when the client tells us which version it edited
-          // (X-Base-Mtime), reject with 409 if the file changed underneath it — so an
-          // agent's write is never silently stomped by a stale browser save. The 409
-          // body carries the latest content + mtime so the client can reconcile.
-          const base = req.headers['x-base-mtime'];
-          if (base !== undefined && base !== '') {
-            const current = await fileMtimeMs(TASKS_MD);
-            if (String(current) !== String(base)) {
-              const latest = await fsp.readFile(TASKS_MD, 'utf8').catch(() => '# Tasks\n');
-              return send(res, 409, 'text/markdown; charset=utf-8', latest, { 'X-Board-Mtime': String(current) });
-            }
+          const completionId = String(req.headers['x-completion-task-id'] || '').toLowerCase();
+          const completionRevision = String(req.headers['x-completion-detail-revision'] || '');
+          const deletionId = String(req.headers['x-delete-task-id'] || '').toLowerCase();
+          if (!!completionId !== !!completionRevision
+              || (completionId && !/^[0-9a-z]{2,8}$/.test(completionId))
+              || (deletionId && !/^[0-9a-z]{2,8}$/.test(deletionId))
+              || (completionId && deletionId)) {
+            return send(res, 400, 'application/json', JSON.stringify({
+              error: 'invalid guarded task transition',
+            }));
           }
-          const tmp = TASKS_MD + '.tmp';
-          await fsp.writeFile(tmp, body, 'utf8');
-          await fsp.rename(tmp, TASKS_MD);
-          lastSelfWrite = Date.now();
-          const mtime = await fileMtimeMs(TASKS_MD);
-          return send(res, 200, 'application/json', JSON.stringify({ ok: true, mtime }), { 'X-Board-Mtime': String(mtime) });
+
+          const writeTasks = async () => {
+            // Content-hash CAS is authoritative for current clients; mtime remains a backward-
+            // compatible fallback. TASKS writes are serialized so two same-base requests cannot
+            // both pass their comparison, even on filesystems with coarse timestamp resolution.
+            const durable = await readOptionalUtf8(TASKS_MD);
+            const latest = durable || '# Tasks\n';
+            const currentMtime = await fileMtimeMs(TASKS_MD);
+            const currentBoardRevision = detailRevision(latest);
+            const baseBoardRevision = String(req.headers['x-base-board-revision'] || '');
+            const baseMtime = req.headers['x-base-mtime'];
+            const stale = baseBoardRevision
+              ? baseBoardRevision !== currentBoardRevision
+              : baseMtime !== undefined && baseMtime !== ''
+                && String(currentMtime) !== String(baseMtime);
+            if (stale) {
+              return send(res, 409, 'text/markdown; charset=utf-8', latest, {
+                'X-Board-Mtime': String(currentMtime),
+                'X-Board-Revision': currentBoardRevision,
+              });
+            }
+            if ((completionId || deletionId) && !baseBoardRevision) {
+              return send(res, 428, 'application/json', JSON.stringify({
+                error: 'guarded task transition requires a board content revision',
+              }), {
+                'X-Board-Mtime': String(currentMtime),
+                'X-Board-Revision': currentBoardRevision,
+              });
+            }
+
+            const currentStates = taskStates(latest);
+            const nextStates = taskStates(body);
+            const activeRows = text => {
+              const stage = globalThis.ShaughvTaskRecords.sections(text).find(s => s.name.replace(/^\*\*|\*\*$/g, '').toLowerCase() === 'active');
+              return stage ? text.slice(stage.start, stage.end).split(/\r?\n/).filter(line => /^- \[ \]/.test(line)) : [];
+            };
+            const priorActive = taskStates(activeRows(latest).join('\n'));
+            for (const line of activeRows(body)) {
+              const id = line.match(/#([a-z0-9]{2,8})\s*$/)?.[1];
+              const needs = line.match(/\(needs\s+([^)]+)\)/i)?.[1].match(/[0-9a-z]{2,}/gi) || [];
+              if (id && !priorActive.has(id) && needs.some(key => nextStates.get(key.toLowerCase()) !== 'checked')) {
+                return send(res, 422, 'application/json', JSON.stringify({error:'Finish prerequisites before moving into Active.'}));
+              }
+            }
+            const newlyChecked = [...nextStates.entries()]
+              .filter(([id, state]) => state === 'checked' && currentStates.get(id) !== 'checked')
+              .map(([id]) => id);
+            const removedIds = [...currentStates.keys()].filter(id => !nextStates.has(id));
+            if (newlyChecked.length) {
+              if (!completionId) {
+                return send(res, 428, 'application/json', JSON.stringify({
+                  error: 'new task completion requires a detail revision',
+                  taskIds: newlyChecked,
+                }));
+              }
+              if (newlyChecked.length !== 1 || newlyChecked[0] !== completionId) {
+                return send(res, 400, 'application/json', JSON.stringify({
+                  error: 'completion precondition does not match the checked transition',
+                  taskIds: newlyChecked,
+                }));
+              }
+            } else if (completionId) {
+              return send(res, 400, 'application/json', JSON.stringify({
+                error: 'completion precondition supplied without a new checked transition',
+              }));
+            }
+            if (removedIds.length) {
+              if (!deletionId) {
+                return send(res, 428, 'application/json', JSON.stringify({
+                  error: 'task removal requires a guarded delete transition',
+                  taskIds: removedIds,
+                }));
+              }
+              if (removedIds.length !== 1 || removedIds[0] !== deletionId) {
+                return send(res, 400, 'application/json', JSON.stringify({
+                  error: 'delete precondition does not match the removed task',
+                  taskIds: removedIds,
+                }));
+              }
+            } else if (deletionId) {
+              return send(res, 400, 'application/json', JSON.stringify({
+                error: 'delete precondition supplied without a removed task',
+                taskId: deletionId,
+              }));
+            }
+
+            // A completion write is coupled to the exact task-detail revision the dashboard
+            // certified. The same per-task lock serializes browser detail writes with this
+            // compare-and-board-write section: whichever request wins makes the other retry.
+            if (completionId) {
+              const detailTarget = path.join(TASK_DETAIL_DIR, completionId + '.md');
+              const currentDetail = await readOptionalUtf8(detailTarget);
+              const currentRevision = detailRevision(currentDetail);
+              if (currentRevision !== completionRevision) {
+                return send(res, 412, 'application/json', JSON.stringify({
+                  error: 'task detail changed before completion',
+                  taskId: completionId,
+                  actualRevision: currentRevision,
+                }), { 'X-Detail-Revision': currentRevision });
+              }
+              const reason = completionBlocker(latest, completionId, currentDetail);
+              if (reason) return send(res, 422, 'application/json', JSON.stringify({error:reason}));
+            }
+
+            // Guarded deletion first moves the detail out of its live id path. If the board
+            // write fails, restore it; after a successful board write, cleanup can fail only
+            // into the hidden tombstone directory, never into a future reused task id.
+            let detailTombstone = null;
+            let detailCleanupWarning = '';
+            if (deletionId) {
+              const detailTarget = path.join(TASK_DETAIL_DIR, deletionId + '.md');
+              const tombstoneDir = TASK_DETAIL_TOMBSTONE_DIR;
+              await fsp.mkdir(tombstoneDir, { recursive: true });
+              detailTombstone = path.join(
+                tombstoneDir,
+                `${deletionId}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.md`
+              );
+              try {
+                await fsp.rename(detailTarget, detailTombstone);
+              } catch (error) {
+                if (error && error.code === 'ENOENT') detailTombstone = null;
+                else throw error;
+              }
+            }
+
+            const tmp = TASKS_MD + '.tmp';
+            try {
+              await fsp.writeFile(tmp, body, 'utf8');
+              await fsp.rename(tmp, TASKS_MD);
+            } catch (error) {
+              if (detailTombstone) {
+                try {
+                  await fsp.rename(
+                    detailTombstone,
+                    path.join(TASK_DETAIL_DIR, deletionId + '.md')
+                  );
+                } catch (restoreError) {
+                  error.detailRestoreError = restoreError.message;
+                }
+              }
+              throw error;
+            }
+
+            if (detailTombstone) {
+              try {
+                await fsp.unlink(detailTombstone);
+              } catch (error) {
+                detailCleanupWarning = `detail tombstone retained: ${error.message}`;
+              }
+            }
+            const mtime = await fileMtimeMs(TASKS_MD);
+            const boardRevision = detailRevision(body);
+            markSelfWrite('tasks', String(req.headers['x-board-client'] || ''), mtime);
+            if (deletionId) {
+              markSelfWrite('detail', String(req.headers['x-board-client'] || ''));
+            }
+            return send(res, 200, 'application/json', JSON.stringify({
+              ok: true,
+              mtime,
+              detailCleanup: !detailCleanupWarning,
+              ...(detailCleanupWarning ? { warning: detailCleanupWarning } : {}),
+            }), {
+              'X-Board-Mtime': String(mtime),
+              'X-Board-Revision': boardRevision,
+              ...(completionRevision ? { 'X-Detail-Revision': completionRevision } : {}),
+            });
+          };
+
+          const guardedId = completionId || deletionId;
+          if (guardedId) {
+            const detailTarget = path.join(TASK_DETAIL_DIR, guardedId + '.md');
+            return await withTaskDetailWriteLock(
+              detailTarget,
+              () => withTasksWriteLock(writeTasks)
+            );
+          }
+          return await withTasksWriteLock(writeTasks);
         }
       }
 
       // MILESTONES.md — same byte-pipe + optimistic-concurrency semantics as /api/tasks.
       // GET serves the skeleton when the file doesn't exist yet; it's only created on first write.
-      if (pathname === '/api/milestones') {
-        if (req.method === 'GET') {
-          const md = await fsp.readFile(MILESTONES_MD, 'utf8').catch(() => '# Milestones\n');
-          const mtime = await fileMtimeMs(MILESTONES_MD);
-          return send(res, 200, 'text/markdown; charset=utf-8', md, { 'X-Board-Mtime': String(mtime) });
-        }
-        if (req.method === 'POST') {
-          const body = await readBody(req);
-          const base = req.headers['x-base-mtime'];
-          if (base !== undefined && base !== '') {
-            const current = await fileMtimeMs(MILESTONES_MD);
-            if (String(current) !== String(base)) {
-              const latest = await fsp.readFile(MILESTONES_MD, 'utf8').catch(() => '# Milestones\n');
-              return send(res, 409, 'text/markdown; charset=utf-8', latest, { 'X-Board-Mtime': String(current) });
-            }
-          }
-          const tmp = MILESTONES_MD + '.tmp';
-          await fsp.writeFile(tmp, body, 'utf8');
-          await fsp.rename(tmp, MILESTONES_MD);
-          lastSelfWrite = Date.now();
-          const mtime = await fileMtimeMs(MILESTONES_MD);
-          return send(res, 200, 'application/json', JSON.stringify({ ok: true, mtime }), { 'X-Board-Mtime': String(mtime) });
-        }
+      if (pathname === '/api/milestones' && ['GET','POST'].includes(req.method)) {
+        return await documentRoute(req, res, MILESTONES_MD, 'milestones', true);
       }
 
       // Setup-owned config (git tracking, hooks target). Served verbatim, GET-only — the server
@@ -364,17 +780,7 @@ async function serve({ open = false, port: requested } = {}) {
         const rel = url.searchParams.get('path') || '';
         const target = resolveMemoryPath(rel);
         if (!target) return send(res, 400, 'application/json', JSON.stringify({ error: 'bad path' }));
-        if (req.method === 'GET') {
-          const content = await fsp.readFile(target, 'utf8').catch(() => '');
-          return send(res, 200, 'text/markdown; charset=utf-8', content);
-        }
-        if (req.method === 'POST') {
-          const body = await readBody(req);
-          await fsp.mkdir(path.dirname(target), { recursive: true });
-          await fsp.writeFile(target, body, 'utf8');
-          lastSelfWrite = Date.now();
-          return send(res, 200, 'application/json', JSON.stringify({ ok: true }));
-        }
+        if (['GET','POST'].includes(req.method)) return await documentRoute(req, res, target, 'memory');
       }
 
       // Per-task detail file (rich description + activity log): .tasks/tasks/<id>.md
@@ -383,58 +789,92 @@ async function serve({ open = false, port: requested } = {}) {
         if (!/^[0-9a-z]{2,8}$/.test(id)) return send(res, 400, 'application/json', JSON.stringify({ error: 'bad id' }));
         const target = path.join(TASK_DETAIL_DIR, id + '.md');
         if (req.method === 'GET') {
-          const content = await fsp.readFile(target, 'utf8').catch(() => '');
-          return send(res, 200, 'text/markdown; charset=utf-8', content);
+          const content = await readOptionalUtf8(target);
+          return send(res, 200, 'text/markdown; charset=utf-8', content, {
+            'X-Detail-Revision': detailRevision(content),
+          });
         }
         if (req.method === 'POST') {
           const body = await readBody(req);
-          await fsp.mkdir(TASK_DETAIL_DIR, { recursive: true });
-          const tmp = target + '.tmp';
-          await fsp.writeFile(tmp, body, 'utf8');
-          await fsp.rename(tmp, target);
-          lastSelfWrite = Date.now();
-          return send(res, 200, 'application/json', JSON.stringify({ ok: true }));
+          return await withTaskDetailWriteLock(
+            target,
+            () => withTasksWriteLock(async () => {
+              const board = await readOptionalUtf8(TASKS_MD);
+              const state = taskStates(board).get(id);
+              if (!state) {
+                return send(res, 409, 'application/json', JSON.stringify({
+                  error: 'task no longer exists; stale detail write refused',
+                  taskId: id,
+                }));
+              }
+              if (state === 'checked') {
+                return send(res, 423, 'application/json', JSON.stringify({
+                  error: 'reopen the completed task before editing its detail',
+                  taskId: id,
+                }));
+              }
+              const current = await readOptionalUtf8(target);
+              const currentRevision = detailRevision(current);
+              const baseRevision = String(req.headers['x-base-revision'] || '');
+              if (!baseRevision) {
+                return send(res, 428, 'application/json', JSON.stringify({
+                  error: 'task detail revision required',
+                }), { 'X-Detail-Revision': currentRevision });
+              }
+              if (baseRevision !== currentRevision) {
+                return send(res, 409, 'text/markdown; charset=utf-8', current, {
+                  'X-Detail-Revision': currentRevision,
+                });
+              }
+              await fsp.mkdir(TASK_DETAIL_DIR, { recursive: true });
+              const tmp = target + '.tmp';
+              await fsp.writeFile(tmp, body, 'utf8');
+              await fsp.rename(tmp, target);
+              const nextRevision = detailRevision(body);
+              markSelfWrite('detail', String(req.headers['x-board-client'] || ''));
+              return send(res, 200, 'application/json', JSON.stringify({
+                ok: true, revision: nextRevision,
+              }), { 'X-Detail-Revision': nextRevision });
+            })
+          );
         }
         if (req.method === 'DELETE') {
-          // Called when a task is deleted, so its detail file can't outlive it (and a
-          // future task that happens to reuse the id never inherits stale content).
-          await fsp.unlink(target).catch(() => {});
-          lastSelfWrite = Date.now();
-          return send(res, 200, 'application/json', JSON.stringify({ ok: true }));
+          // Direct cleanup is allowed only after TASKS.md no longer names the task. Current
+          // dashboards use the guarded /api/tasks deletion transaction instead.
+          return await withTaskDetailWriteLock(
+            target,
+            () => withTasksWriteLock(async () => {
+              const board = await readOptionalUtf8(TASKS_MD);
+              if (taskStates(board).has(id)) {
+                return send(res, 409, 'application/json', JSON.stringify({
+                  error: 'remove the task through guarded /api/tasks before deleting its detail',
+                  taskId: id,
+                }));
+              }
+              await unlinkOptional(target);
+              markSelfWrite('detail', String(req.headers['x-board-client'] || ''));
+              return send(res, 200, 'application/json', JSON.stringify({ ok: true }));
+            })
+          );
         }
       }
 
       // Per-milestone detail file (rich description + Completed archive + activity log):
-      // .tasks/milestones/<id>.md — same semantics as /api/task. The id regex + fixed directory
-      // confine both detail routes inside .tasks/; secure/ is structurally unreachable from here.
+      // .tasks/milestones/<id>.md. This older surface shares task-detail id validation, lazy
+      // files, atomic replacement, revision checks and deletion. The id regex + fixed directory confine both detail routes inside
+      // .tasks/; secure/ is structurally unreachable from here.
       if (pathname === '/api/milestone') {
         const id = (url.searchParams.get('id') || '').toLowerCase();
         if (!/^[0-9a-z]{2,8}$/.test(id)) return send(res, 400, 'application/json', JSON.stringify({ error: 'bad id' }));
         const target = path.join(MILESTONE_DETAIL_DIR, id + '.md');
-        if (req.method === 'GET') {
-          const content = await fsp.readFile(target, 'utf8').catch(() => '');
-          return send(res, 200, 'text/markdown; charset=utf-8', content);
-        }
-        if (req.method === 'POST') {
-          const body = await readBody(req);
-          await fsp.mkdir(MILESTONE_DETAIL_DIR, { recursive: true });
-          const tmp = target + '.tmp';
-          await fsp.writeFile(tmp, body, 'utf8');
-          await fsp.rename(tmp, target);
-          lastSelfWrite = Date.now();
-          return send(res, 200, 'application/json', JSON.stringify({ ok: true }));
-        }
-        if (req.method === 'DELETE') {
-          await fsp.unlink(target).catch(() => {});
-          lastSelfWrite = Date.now();
-          return send(res, 200, 'application/json', JSON.stringify({ ok: true }));
-        }
+        if (['GET','POST','DELETE'].includes(req.method)) return await documentRoute(req, res, target, 'milestones');
       }
 
       if (pathname === '/api/events' && req.method === 'GET') {
         res.writeHead(200, {
           'Content-Type': 'text/event-stream',
           'Cache-Control': 'no-cache',
+          'X-Board-Id': identity.boardId,
           Connection: 'keep-alive',
         });
         res.write('retry: 2000\n\n');
@@ -444,23 +884,20 @@ async function serve({ open = false, port: requested } = {}) {
         return;
       }
 
-      // Vendored assets (anime.js / fonts / brandmark / fonts.css) provisioned by `install`,
-      // served from .tasks/vendor/. Same confinement as the memory API: resolve under the root
-      // and reject anything that escapes it (traversal, NUL, absolute/drive paths). Missing files
-      // 404 so the dashboard's runtime loader degrades to its CDN/inline fallback automatically.
+      // A complete checkout never needs the network for display assets. When a file
+      // is absent or corrupt, accept only the exact published bytes for that path.
       if ((req.method === 'GET' || req.method === 'HEAD') && pathname.startsWith('/vendor/')) {
         const rel = decodeURIComponent(pathname.slice('/vendor/'.length));
         if (!rel || rel.includes('\0')) return send(res, 400, 'text/plain', 'bad path');
-        const resolved = path.resolve(VENDOR_DIR, rel);
-        if (resolved !== VENDOR_DIR && !resolved.startsWith(VENDOR_DIR + path.sep)) {
-          return send(res, 403, 'text/plain', 'forbidden');
+        if (!Object.hasOwn(PINNED, rel)) return send(res, 404, 'text/plain', 'not found');
+        const spec = PINNED[rel];
+        const resolved = path.join(VENDOR_DIR, rel);
+        let buf = await fsp.readFile(resolved).catch(() => null);
+        if (!buf || sha256Buf(buf) !== spec.sha256) {
+          buf = spec.cdn && await httpsGet(spec.cdn).catch(() => null);
+          if (!buf || sha256Buf(buf) !== spec.sha256)
+            return send(res, 503, 'text/plain', 'Asset unavailable. Run tasks-start to repair.');
         }
-        let buf;
-        try {
-          const st = await fsp.stat(resolved);
-          if (!st.isFile()) return send(res, 404, 'text/plain', 'not found');
-          buf = await fsp.readFile(resolved);
-        } catch { return send(res, 404, 'text/plain', 'not found'); }
         const type = STATIC_MIME[path.extname(resolved).toLowerCase()] || 'application/octet-stream';
         res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'public, max-age=3600' });
         return res.end(req.method === 'HEAD' ? undefined : buf); // Buffer — binary-safe
@@ -481,14 +918,29 @@ async function serve({ open = false, port: requested } = {}) {
 
   // Watch for external edits (e.g. an agent editing TASKS.md) and push to the browser.
   // Debounced; suppress the echo of our own POST writes.
-  let debounce = null;
-  const onChange = (kind) => {
-    if (Date.now() - lastSelfWrite < 800) return; // our own write — browser already has it
-    clearTimeout(debounce);
-    debounce = setTimeout(() => broadcast(kind), 150);
+  const onChange = (kind, revision = 0) => {
+    let selfWrite = lastSelfWrite.get(kind);
+    let observedRevision = Number(revision) || 0;
+    if (!observedRevision && (kind === 'tasks' || kind === 'milestones') && !revision) {
+      const target = kind === 'tasks' ? TASKS_MD : MILESTONES_MD;
+      try { observedRevision = fs.statSync(target).mtimeMs; } catch { /* file may be between renames */ }
+    }
+    if (selfWrite && observedRevision && selfWrite.revision) {
+      if (Math.floor(observedRevision) === Math.floor(selfWrite.revision)) {
+        return; // this exact file revision was already broadcast manually
+      }
+      lastSelfWrite.delete(kind); // a genuinely newer external revision
+      selfWrite = null;
+    }
+    if (selfWrite && Date.now() - selfWrite.at < 800) return; // immediate recursive-watch echo
+    clearTimeout(watcherDebounce.get(kind));
+    watcherDebounce.set(kind, setTimeout(() => {
+      watcherDebounce.delete(kind);
+      broadcast(kind);
+    }, 150));
   };
-  try { fs.watchFile(TASKS_MD, { interval: 600 }, () => onChange('tasks')); } catch { /* */ }
-  try { fs.watchFile(MILESTONES_MD, { interval: 600 }, () => onChange('milestones')); } catch { /* */ }
+  try { fs.watchFile(TASKS_MD, { interval: 600 }, (curr) => onChange('tasks', curr.mtimeMs)); } catch { /* */ }
+  try { fs.watchFile(MILESTONES_MD, { interval: 600 }, (curr) => onChange('milestones', curr.mtimeMs)); } catch { /* */ }
   try { fs.watch(TASKS_DIR, { recursive: true }, (_e, name) => {
     if (!name) return onChange('memory');
     const n = String(name);
@@ -498,11 +950,14 @@ async function serve({ open = false, port: requested } = {}) {
     if (n.startsWith('.board-') || n.startsWith('.install-manifest') ||
         n === 'package.json' || n === 'package-lock.json' || n.endsWith('.tmp') ||
         n === '.gitignore' ||
+        n === '.task-detail-tombstones' || n.startsWith('.task-detail-tombstones' + path.sep) ||
         n === SECURE_DIR_NAME || n.startsWith(SECURE_DIR_NAME + path.sep) ||
+        n === '.releases' || n.startsWith('.releases' + path.sep) ||
         n === 'vendor' || n.startsWith('vendor' + path.sep) ||
         n === 'node_modules' || n.startsWith('node_modules' + path.sep)) return;
     if (n === 'TASKS.md') return onChange('tasks');
-    if (n === 'MILESTONES.md' || n === 'milestones' || n.startsWith('milestones' + path.sep)) return onChange('milestones');
+    if (n === 'MILESTONES.md') return onChange('milestones');
+    if (n === 'milestones' || n.startsWith('milestones' + path.sep)) return onChange('milestones','detail');
     if (n === 'tasks' || n.startsWith('tasks' + path.sep)) return onChange('detail');
     if (n === 'config.json' || n === 'board-config.js') return onChange('config');
     onChange('memory');
@@ -532,20 +987,20 @@ async function ensure({ open = false } = {}) {
   const port = await findFreePort(DEFAULT_PORT);
   let out = 'ignore', err = 'ignore';
   try { const fd = fs.openSync(LOG_FILE, 'a'); out = fd; err = fd; } catch { /* */ }
-  const child = spawn(process.execPath, [fileURLToPath(import.meta.url), 'serve', '--port', String(port)], {
+  const child = spawn(process.execPath, [path.join(TASKS_DIR,'board-server.mjs'), 'serve', '--port', String(port)], {
     detached: true,
+    windowsHide: true,
     stdio: ['ignore', out, err],
+    cwd: path.dirname(TASKS_DIR),
   });
   child.unref();
   // Wait briefly for it to come up so callers learn the real port and can open it.
-  const url = `http://127.0.0.1:${port}/`;
   for (let i = 0; i < 30; i++) {
     const r = await probeRunning();
     if (r) { if (open) openInBrowser(`http://127.0.0.1:${r.port}/`); return `http://127.0.0.1:${r.port}/`; }
     await new Promise((r) => setTimeout(r, 100));
   }
-  if (open) openInBrowser(url);
-  return url;
+  throw new Error('Board startup did not pass the identity check. Inspect ' + LOG_FILE);
 }
 
 // ---------------------------------------------------------------------------
@@ -556,22 +1011,21 @@ async function ensure({ open = false } = {}) {
 // per-type cooldown — so a `git commit` nudge never suppresses a later `git push`),
 // or null when this event shouldn't nudge (e.g. a Bash command that isn't commit/push).
 function reminderFor(event, hookInput, url) {
-  const tail = ` — the live board at ${url} (.tasks/TASKS.md).`;
   switch (event) {
     case 'SessionStart':
-      return { key: 'session', text: `[task board] This repo uses a live SHAUGHV task board${tail} Keep it current so the operator has full visibility: as you start, finish, or discover work — and around commits, pushes, and subagents — update .tasks/TASKS.md (move items between sections, check off completed work, add new ones). Use proper subtasks for small board-visible steps: indented checkbox rows under the parent task, with optional indented detail lines; do not bury those steps as plain text in the parent description or call them sub-items. The board auto-syncs; you just edit the file. For each task, keep a rich, self-contained description in .tasks/tasks/<id>.md (lead with a plain-English TT;DR, then exhaustive context — goal, plan, files, decisions, what's done vs. left) so ANY agent that picks the task up later, at any stage, has everything it needs to continue. Log meaningful changes under its ## Activity section.` };
+      return { key: 'session', text: `[task board] ${url} · node .tasks/board-server.mjs agent brief [ID]. Track edits on a task. For longer work use checkin ID --by NAME --text UPDATE. Use finish ID --by NAME --text RESULT after verifying.` };
     case 'PostToolUse': {
       const cmd = (hookInput?.tool_input?.command || '').toString();
-      if (/\bgit\s+push\b/.test(cmd)) return { key: 'push', text: `[task board] You just pushed. Make sure .tasks/TASKS.md reflects what landed — check off completed items and add any follow-ups — so the operator's board stays accurate.` };
-      if (/\bgit\s+commit\b/.test(cmd)) return { key: 'commit', text: `[task board] You just committed. Update .tasks/TASKS.md to match (mark finished work done, add newly-surfaced tasks) so the operator can see progress.` };
+      if (/\bgit\s+push\b/.test(cmd)) return { key: 'push', text: `[task board] Update the task if the push changed its outcome.` };
+      if (/\bgit\s+commit\b/.test(cmd)) return { key: 'commit', text: `[task board] Record verified results once. Close finished tasks.` };
       return null;
     }
     case 'ExitPlanMode':
-      return { key: 'plan', text: `[task board] A plan was just approved. Mirror its steps into .tasks/TASKS.md as Active items so the operator can track execution against the board.` };
+      return { key: 'plan', text: `[task board] Track the next useful slice of the plan on the board.` };
     case 'SubagentStart':
-      return { key: 'subagent-start', text: `[task board] A subagent is starting. If it changes the plan or completes work, make sure .tasks/TASKS.md reflects it so the operator keeps visibility.` };
+      return { key: 'subagent-start', text: `[task board] Share the task ID with the agent. Check in for parallel work.` };
     case 'SubagentStop':
-      return { key: 'subagent-stop', text: `[task board] A subagent just finished. Reflect any completed or newly-discovered work in .tasks/TASKS.md.` };
+      return { key: 'subagent-stop', text: `[task board] Verify the result before closing its task.` };
     default:
       return { key: 'generic', text: `[task board] Keep .tasks/TASKS.md current so the operator has full visibility.` };
   }
@@ -607,13 +1061,25 @@ async function hook(event) {
   if (!fs.existsSync(DASHBOARD)) { process.exit(0); }
 
   const input = await readStdin();
+  // Send only an opaque session key, never tool arguments or a transcript.
+  const session = input?.session_id || process.env.CODEX_THREAD_ID || process.env.CLAUDE_CODE_SESSION_ID;
+  if (session && event==='PostToolUse') {
+    try {
+      const running=readJsonSafe(STATE_FILE);
+      if (running?.port) await fetch('http://127.0.0.1:'+running.port+'/api/activity',{
+        method:'POST', redirect:'error', signal:AbortSignal.timeout(300),
+        headers:{'X-Expected-Board-Id':boardIdentity().boardId,'Content-Type':'application/json'},
+        body:JSON.stringify({action:'seen',...sessionInfo(CHECKOUT,session)}),
+      });
+    } catch { /* hooks remain optional */ }
+  }
 
   // A PostToolUse on the ExitPlanMode tool is the "plan approved" moment.
   let ev = event;
-  if (event === 'PostToolUse' && input?.tool_name === 'ExitPlanMode') ev = 'ExitPlanMode';
+  if (process.env.SHAUGHV_TASKS_HOOK_HOST !== 'codex' && event === 'PostToolUse' && input?.tool_name === 'ExitPlanMode') ev = 'ExitPlanMode';
 
   // Decide the reminder FIRST (using a placeholder URL) — a non-commit/push Bash
-  // command returns null and we exit without even touching the server or cooldown.
+  // command returns null after optional presence, without triggering startup or a nudge.
   const placeholder = `http://127.0.0.1:${DEFAULT_PORT}/`;
   const reminder = reminderFor(ev, input, placeholder);
   if (!reminder) process.exit(0);
@@ -622,7 +1088,10 @@ async function hook(event) {
   // then point the reminder at the real URL (the port may differ from the default).
   let url = placeholder;
   try { url = await ensure({ open: false }); } catch { /* board optional; still nudge */ }
-  const text = reminder.text.split(placeholder).join(url);
+  let text = reminder.text.split(placeholder).join(url);
+  if (event==='SessionStart' && session && ![process.env.CODEX_THREAD_ID,process.env.CLAUDE_CODE_SESSION_ID].includes(session)
+      && /^[a-zA-Z0-9_-]{1,100}$/.test(session))
+    text += ' Use --session '+session+' for your updates.';
 
   if (!nudgeAllowed(reminder.key)) process.exit(0);
 
@@ -675,8 +1144,20 @@ function relTasks(abs) { return path.relative(TASKS_DIR, abs).split(path.sep).jo
 // A vendored file is "already good" when it exists and (for sha-pinned assets) matches the pin.
 function alreadyGood(dest, sha) {
   if (!fs.existsSync(dest)) return false;
-  if (!sha) return true;            // presence-only asset (fonts.css)
+  if (!sha) return true;            // compatibility for any future presence-only asset
   return sha256File(dest) === sha;
+}
+
+function pruneRetiredVendorDirs() {
+  const removed = [];
+  for (const rel of RETIRED_VENDOR_DIRS) {
+    const resolved = path.resolve(VENDOR_DIR, ...rel.split('/'));
+    if (!resolved.startsWith(VENDOR_DIR + path.sep)) continue;
+    if (!fs.existsSync(resolved)) continue;
+    fs.rmSync(resolved, { recursive: true, force: true });
+    removed.push(rel);
+  }
+  return removed;
 }
 
 function writeFileAtomic(dest, buf) {
@@ -687,9 +1168,9 @@ function writeFileAtomic(dest, buf) {
 }
 
 function readPluginVersion() {
+  if (process.env.SHAUGHV_TASKS_PLUGIN_VERSION) return process.env.SHAUGHV_TASKS_PLUGIN_VERSION;
   const local = readJsonSafe(path.join(TASKS_DIR, '.board-version.json'));
   if (local?.pluginVersion) return local.pluginVersion;
-  if (process.env.SHAUGHV_TASKS_PLUGIN_VERSION) return process.env.SHAUGHV_TASKS_PLUGIN_VERSION;
   const sourceMarker = process.env.SHAUGHV_TASKS_ASSETS_DIR
     ? readJsonSafe(path.join(process.env.SHAUGHV_TASKS_ASSETS_DIR, 'board-version.json'))
     : null;
@@ -740,6 +1221,7 @@ function httpsGet(url, redirects = 5) {
       }
       if (res.statusCode !== 200) { res.resume(); return reject(new Error('HTTP ' + res.statusCode)); }
       const chunks = [];
+      res.on('error', reject);
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve(Buffer.concat(chunks)));
     });
@@ -939,13 +1421,19 @@ async function install(opts = {}) {
     created: { dirs: [], files: [] },
     npm: [],                 // intentionally empty: node_modules is transient (see pruneNpmScaffolding)
     global: prior?.global?.filter((g) => g.succeeded) || [], // carry forward prior real global changes
-    notes: [MAKIRA_NOTE],
+    notes: [FONT_NOTE],
   };
   writeManifest(manifest); // eager — a crash mid-install still leaves a valid, exhaustive record
 
   if (opts.nodeBootstrap) recordNodeBootstrap(manifest, opts.nodeBootstrap);
 
-  if (cap >= TIER_RANK.shipped) { fs.mkdirSync(VENDOR_DIR, { recursive: true }); trackCreatedDir(manifest, VENDOR_DIR); }
+  if (cap >= TIER_RANK.shipped) {
+    fs.mkdirSync(VENDOR_DIR, { recursive: true });
+    trackCreatedDir(manifest, VENDOR_DIR);
+    const retired = pruneRetiredVendorDirs();
+    if (retired.length) manifest.notes.push(`Removed retired vendored font directories: ${retired.join(', ')}.`);
+    writeManifest(manifest);
+  }
 
   // Decide whether the full (npm) tier is usable; optionally bootstrap node to make it so.
   let npmUsable = false;
@@ -998,6 +1486,14 @@ const flagVal = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i
 const portArg = argv.includes('--port') ? Number(flagVal('--port')) : undefined;
 
 switch (cmd) {
+  case 'agent': {
+    try {
+      const { agent } = await import('./board-agent.mjs');
+      const result = await agent(argv.slice(1), async () => ({ url: await ensure(), boardId: boardIdentity().boardId }), CHECKOUT);
+      console.log(JSON.stringify(result));
+    } catch (e) { console.error(e.message); process.exitCode = 1; }
+    break;
+  }
   case 'serve':
     serve({ open, port: portArg }).catch((e) => { console.error(e); process.exit(1); });
     break;

@@ -1,0 +1,99 @@
+---
+name: tasks-start
+description: >
+  Set up, open, repair, upgrade, or resume a shaughv-tasks board in a project folder.
+  Use for "set up my task board", "open my board", "resume my tasks", or tasks-start.
+  Creates the local dashboard and shared workplace memory, preserves existing work,
+  and resumes from the current task notes. Use tasks-create to add work and
+  tasks-update to triage or sync an existing board.
+---
+
+# Start or resume a task board
+
+Give the user a working board and a clear place to resume. Codex is the primary local
+workflow. The same task files can support ChatGPT when its available tools can access
+them; ordinary uploaded files are snapshots, not a live board connection.
+
+## Check access before setup
+
+Read [host setup](references/hosts.md) for the current host. With local file and shell
+access, follow the lifecycle below. Without that access, use the
+[ChatGPT handoff workflow](../tasks-management/references/chatgpt.md): work from the
+provided files and return proposed updates. Do not claim to launch or change a local board.
+
+Resolve resources relative to this loaded skill. Keep all board-owned data and runtime
+files under `.tasks/`. `.tasks/CLAUDE.md` is the shared workplace-memory filename retained
+for compatibility; it belongs to the task system, not to one model or host.
+
+## 1. Find the board and resume
+
+Check `.tasks/` in the current directory, then ancestors up to the project boundary.
+If only an ancestor board exists, resolve whether the user wants that board or a separate
+nested board. Use an existing explicit choice; otherwise ask before creating a second board.
+
+After setup, use `node .tasks/board-server.mjs agent brief` or `brief ID` for known work.
+Read full notes, milestones or memory only when the next decision requires more context.
+In a linked Git worktree, run setup in this checkout. The returned `board` belongs to
+`sharedFrom`, the primary checkout. Report any `preservedSnapshot` and keep its files intact.
+Use the client here for edits so all workers share the board and retain their own branch.
+
+Honor recorded tracking, title, and host choices. For boards without config, infer tracked
+versus ignored from the repo's ignore rules; use `none` outside Git. Backfill additively.
+Reconcile a missing root ignore entry when config already says the board is local.
+
+## 2. Set up, upgrade, and launch
+
+Run `node "<loaded-skill-dir>/assets/setup.mjs" --project "<project>"`. It provisions the
+bundled display assets, repairs or upgrades the dashboard, and returns a verified URL.
+Open that URL for the human. Use `--repair` to keep a stopped board stopped. New Git boards
+are shareable by default. Honor a personal-board request with `--local` on first setup.
+Existing tracking, meaningful titles, custom columns, and Markdown records take precedence.
+
+For the README's setup message, follow the project install in the linked quickstart and use
+the repository open in that chat. When the human requests hooks, run the helper with
+`--hooks codex` or `--hooks claude` for the current tool. Verify the returned project, board
+URL and hook status. Complete a
+`needs-merge` result using the indicated project settings. Surface pending native review.
+Other tools can use the board directly. [Host setup](references/hosts.md)
+
+Each explicit start checks GitHub for a stable release and applies a verified update
+locally. No login is required. Use `--offline` to skip the check. If `update.skills` is
+present, use that directory for the remaining steps. On `installed`, read its updated
+`tasks-start/SKILL.md` once and continue at step 3. On `unavailable`, report the reason
+briefly and keep working. Do not stage, commit or push during setup. See
+[update and recovery instructions](references/updates.md) for older installs and host refreshes.
+
+The helper connects both root instruction files to the same memory and guide. For incomplete
+installs or missing Node consult [setup recovery](references/setup.md).
+
+## 3. Work alongside the human
+
+Use the [agent interface](references/agents.md) to claim work, change columns, post comments
+and results, and edit Markdown against its current revision. Track a quick change on one
+task. Once verified, use `finish ID --by NAME --text RESULT`. Use Review for decisions.
+For larger or parallel work, `checkin` saves a task comment. Follow up only on useful changes.
+Host events supply presence when available. Skip scheduled check-ins.
+
+Git status is automatic. The server uses existing GitHub CLI access for a matching origin.
+Check the branch menu without asking for new credentials or configuration. Give new collaborators the
+[one-link guide](https://github.com/RealEmmettS/shaughv-tasks/blob/main/AGENT-QUICKSTART.md).
+
+## 4. Orient the user
+
+Lead a resume with where the work stands, what remains unverified, and the next useful
+action. For a new board, show the verified URL and explain the everyday controls:
+Overview opens immediately. Tasks holds the board and list, Agents holds check-ins, and
+Memory holds shared notes. The starting view is optional and can be changed in project options.
+The task panel's Copy handoff action gives the user a snapshot to paste into another chat.
+
+Only when the working-memory marker is pending, offer to fill the gaps from the user's
+real work. Read [memory bootstrap](references/memory-bootstrap.md) if they want that step.
+An optional scan of connected sources needs the user's scope; unavailable connectors
+do not prevent setup. Do not invent people, tasks, or context to make an empty board look full.
+
+## Finish
+
+Report the project title, verified board link, tracking choice, and what was set up or
+repaired. Mention missing display assets or pending native hook review when applicable.
+Keep implementation details out of the ordinary orientation. For further work, route to
+tasks-create (capture), tasks-update (triage/sync), or tasks-remove (retire the board).
