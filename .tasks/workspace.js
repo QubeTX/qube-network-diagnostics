@@ -410,7 +410,35 @@ function createProjectUI() {
     if (!el('repoMenu').open) gitPanel();
     paint();
   }
+  let savingHome = false;
+  async function applyHome(home) {
+    if (!homeViews.includes(home)) return;
+    info.home = home;
+    el('homeOptions').dataset.pref = home;
+    el('welcome').hidden = true;
+    el('settingsMenu').open = false;
+    choices();
+    await switchMainTab(home);
+  }
+  async function syncHome() {
+    if (savingHome || sourceMismatch) return;
+    try {
+      const response = await fetch('/api/ping', { cache: 'no-store' });
+      verifyServerResponse(response);
+      const { home } = await response.json();
+      if (!savingHome && homeViews.includes(home)) {
+        // Don't interrupt an open editor when the default changes from another client.
+        if (tmTask || hasChanges || document.activeElement?.matches('input, textarea, [contenteditable]')) {
+          info.home = home;
+          el('welcome').hidden = true;
+          choices();
+        } else await applyHome(home);
+      }
+    } catch { /* A reconnect or reload reads the saved preference again. */ }
+  }
   async function setHome(home) {
+    if (savingHome) return;
+    savingHome = true;
     try {
       const response = await fetch('/api/activity', {
         method: 'POST',
@@ -419,11 +447,11 @@ function createProjectUI() {
       });
       verifyServerResponse(response);
       if (!response.ok) throw Error();
-      info.home = home;
-      el('welcome').hidden = true;
-      choices();
+      await applyHome(home);
     } catch {
       showStatus('Could not save starting view');
+    } finally {
+      savingHome = false;
     }
   }
   function choices() {
@@ -445,7 +473,6 @@ function createProjectUI() {
         const home = e.target.dataset.home;
         if (!home) return;
         setHome(home);
-        if (id === 'firstChoices') switchMainTab(home);
       };
     }
   }
@@ -491,5 +518,5 @@ function createProjectUI() {
     refresh();
     return switchMainTab(homeViews.includes(pref) ? pref : 'overview');
   }
-  return { start, refresh, paint };
+  return { start, refresh, paint, syncHome };
 }

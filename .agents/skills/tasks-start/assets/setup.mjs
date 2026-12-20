@@ -34,6 +34,7 @@ const { values } = parseArgs({
     tracked: { type: 'boolean' },
     hooks: { type: 'string' },
     repair: { type: 'boolean' },
+    auto: { type: 'boolean' },
     offline: { type: 'boolean' },
     help: { type: 'boolean' },
   },
@@ -58,7 +59,7 @@ function json(file) {
 function write(file, data, mode) {
   if (fs.existsSync(file) && fs.readFileSync(file).equals(Buffer.from(data))) return;
   const tmp = file + '.' + process.pid + '.tmp';
-  fs.writeFileSync(tmp, data, { mode });
+  fs.writeFileSync(tmp, data, { mode, flag: 'wx' });
   try {
     fs.renameSync(tmp, file);
   } finally {
@@ -81,13 +82,24 @@ async function setup() {
   if (host !== undefined && !['codex', 'claude'].includes(host))
     throw Error('Choose --hooks codex or --hooks claude.');
   const start = fs.realpathSync(values.project || '.');
+  if (values.auto && (values.hooks || values.local || values.tracked || !values.repair || !values.offline))
+    throw Error('Use the user launcher for automatic setup.');
   const repo = git(start, 'rev-parse', '--show-toplevel');
   const boundary = repo.status === 0 ? fs.realpathSync(repo.stdout.trim()) : start;
   let project = start;
   while (!fs.existsSync(path.join(project, '.tasks')) && project !== boundary) project = path.dirname(project);
+  if (values.auto && repo.status !== 0) {
+    // Outside Git, reuse the nearest existing project, but don't turn a home
+    // directory or the filesystem root into a catch-all workspace.
+    for (let dir = start; dir !== path.dirname(dir) && dir !== os.homedir(); dir = path.dirname(dir)) {
+      if (fs.existsSync(path.join(dir, '.tasks'))) { project = dir; break; }
+    }
+  }
   const checkout = project;
   if (project === boundary && repo.status === 0) project = primaryProject(project);
   const board = path.join(project, '.tasks');
+  if (values.auto && (project === path.parse(project).root || project === fs.realpathSync(os.homedir())))
+    throw Error('Choose a project folder, not the home or filesystem root.');
   const linked = checkout !== project;
   const localDir = path.join(checkout, '.tasks');
   if (
@@ -105,8 +117,10 @@ async function setup() {
   const launcher = path.basename(assets) === '.tasks';
   const sourceMarker = path.join(assets, launcher ? '.board-version.json' : 'board-version.json');
   const sourceVersion = json(sourceMarker).pluginVersion;
-  const installed = json(path.join(board, '.board-version.json')).pluginVersion;
-  const { setup: newer, update } = await resolveUpdate(board, sourceVersion, installed, values.offline);
+  const installed = jsonIfValid(path.join(board, '.board-version.json')).pluginVersion;
+  // A user launch already checked for updates in its own cache. Never bootstrap
+  // from the target repository's release cache during an automatic check.
+  const { setup: newer, update } = values.auto ? {} : await resolveUpdate(board, sourceVersion, installed, values.offline);
   if (newer && fs.realpathSync(newer) !== fs.realpathSync(fileURLToPath(import.meta.url))) {
     const args = process.argv.slice(2);
     if (!values.offline) args.push('--offline');
@@ -144,21 +158,37 @@ async function setup() {
       });
       break;
     } catch (error) {
-      if (error.code !== 'EADDRINUSE' || Date.now() >= deadline) throw error;
+      if (!['EADDRINUSE', 'EEXIST'].includes(error.code) || Date.now() >= deadline) throw error;
       await new Promise((resolve) => setTimeout(resolve, 150));
     }
   }
   try {
+    const bundled = new Map(files.map((file) => [file, fs.readFileSync(path.join(assets, file))]));
+    let automatic, state, skills;
+    if (values.auto) {
+      automatic = await import('./automatic.mjs');
+      state = automatic.inspectBoard(board, bundled, assets, sourceVersion, true);
+      if (linked) {
+        const client = automatic.inspectBoard(localDir, bundled, assets, sourceVersion, false);
+        state.ready &&= client.ready;
+      }
+    }
     fs.mkdirSync(board, { recursive: true });
     const at = (name) => path.join(board, name);
     const config = json(at('config.json'));
+    const manifest = jsonIfValid(at('.install-manifest.json'));
     const stored = [
-      json(at('.board-version.json')).pluginVersion,
+      jsonIfValid(at('.board-version.json')).pluginVersion,
       config.pluginVersion,
-      json(at('.install-manifest.json')).pluginVersion,
-    ].find((v) => typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v));
+      manifest.pluginVersion,
+    ].filter((v) => typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v)).sort(versionOrder).at(-1);
     if (stored && versionOrder(stored, sourceVersion) > 0)
       throw Error('This board uses ' + stored + '. Update the installed skills before running setup.');
+    if (automatic && state.ready && config.pluginVersion === sourceVersion &&
+        manifest.pluginVersion === sourceVersion && manifest.status === 'complete') {
+      skills = automatic.refreshSkills(checkout, assets, sourceVersion, write);
+      return { project: checkout, status: skills ? 'repaired' : 'current', version: sourceVersion, skills };
+    }
     const server = (...args) =>
       execFileSync(process.execPath, [at('board-server.mjs'), ...args], {
         cwd: project,
@@ -169,16 +199,17 @@ async function setup() {
     const marker = at('.board-version.json');
     const upgrading = !stored || versionOrder(stored, sourceVersion) < 0;
     // A damaged bundle may be missing an imported module. Restore missing runtime files before probing it.
-    const bundled = new Map(files.map((file) => [file, fs.readFileSync(path.join(assets, file))]));
-    for (const [file, data] of bundled) if (!fs.existsSync(at(file))) write(at(file), data);
+    for (const [file, data] of bundled) if (automatic || !fs.existsSync(at(file))) write(at(file), data);
     const running = JSON.parse(server('status')).port;
-    const restart = running && upgrading;
+    const restart = running && (upgrading || automatic);
     const insideGit = repo.status === 0;
     const trackedFiles = insideGit && git(project, 'ls-files', '--', '.tasks').stdout.trim();
     const ignored = insideGit && git(project, 'check-ignore', '-q', '--', '.tasks/TASKS.md').status === 0;
+    const privateBoard = !trackedFiles && (config.automatic === true ||
+      (values.auto && !config.git && config.hooks !== 'shared'));
     const tracking =
       config.git ||
-      (!insideGit ? 'none' : trackedFiles ? 'tracked' : ignored || values.local ? 'ignored' : 'tracked');
+      (!insideGit ? 'none' : trackedFiles ? 'tracked' : ignored || values.local || privateBoard ? 'ignored' : 'tracked');
     if ((values.tracked && tracking !== 'tracked') || (values.local && tracking === 'tracked')) {
       throw Error(
         'Existing Git tracking differs from the requested setting. Preserve it or change it explicitly in the project.',
@@ -217,8 +248,10 @@ async function setup() {
       if (missing.length)
         fs.appendFileSync(file, (before && !before.endsWith('\n') ? '\n' : '') + missing.join('\n') + '\n');
     };
-    appendLines(at('.gitignore'), ignoreLines);
-    if (tracking === 'ignored' && !ignored) appendLines(path.join(project, '.gitignore'), ['.tasks/']);
+    if (privateBoard) config.automatic = true;
+    const exclusions = privateBoard ? ['*'] : ignoreLines;
+    appendLines(at('.gitignore'), exclusions);
+    if (!privateBoard && !automatic && tracking === 'ignored' && !ignored) appendLines(path.join(project, '.gitignore'), ['.tasks/']);
     for (const dir of ['tasks', 'milestones', 'secure', 'memory/people', 'memory/projects', 'memory/context'])
       fs.mkdirSync(at(dir), { recursive: true });
     for (const dir of ['people', 'projects', 'context']) seed(at('memory/' + dir + '/.gitkeep'), '');
@@ -238,8 +271,8 @@ async function setup() {
       // Local commands route to the primary board. Never copy or replace task records.
       fs.mkdirSync(localDir, { recursive: true });
       for (const [file, data] of bundled) write(path.join(localDir, file), data);
-      appendLines(path.join(localDir, '.gitignore'), ignoreLines);
-      if (tracking === 'ignored') appendLines(path.join(checkout, '.gitignore'), ['.tasks/']);
+      appendLines(path.join(localDir, '.gitignore'), exclusions);
+      if (!privateBoard && !automatic && tracking === 'ignored') appendLines(path.join(checkout, '.gitignore'), ['.tasks/']);
     }
     write(at('board-config.js'), 'window.SHAUGHV_TASKS_BOARD = ' + JSON.stringify({ boardTitle: title }) + ';\n');
     const tier = launcher && !values.offline ? ['--tier', 'vendor'] : ['--offline'];
@@ -279,7 +312,7 @@ async function setup() {
     write(at('config.json'), JSON.stringify(config, null, 2) + '\n');
     const instruction =
       '\n## Task management system\n\nRun `node .tasks/setup.mjs` to update and open the board. Use \x60node .tasks/board-server.mjs agent brief\x60 (or \x60brief ID\x60) for shared tasks across worktrees. Track edits on a task. After verifying, use finish ID --by NAME --text RESULT. Save decisions for Review. Use checkin for larger jobs. See \x60agent help\x60 for commands. Setup and operating guide: https://github.com/RealEmmettS/shaughv-tasks/blob/main/AGENT-QUICKSTART.md\n';
-    for (const name of [
+    for (const name of automatic || privateBoard ? [] : [
       fs.existsSync(path.join(checkout, 'AGENTS.override.md')) ? 'AGENTS.override.md' : 'AGENTS.md',
       'CLAUDE.md',
     ]) {
@@ -324,8 +357,10 @@ async function setup() {
       if (identity.ok !== 'shaughv-task-board' || fs.realpathSync(identity.root) !== fs.realpathSync(board))
         throw Error('Board identity check failed.');
     }
+    if (automatic) skills = automatic.refreshSkills(checkout, assets, sourceVersion, write);
     return {
       project: checkout,
+      ...(automatic && { status: state.fresh ? 'installed' : upgrading ? 'updated' : 'repaired', skills }),
       board,
       ...(linked && { sharedFrom: project }),
       ...(separateRecords && { preservedSnapshot: localDir }),

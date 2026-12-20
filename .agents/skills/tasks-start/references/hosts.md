@@ -112,7 +112,7 @@ Merge the generated block and retain permissions, tools, and all unrelated hooks
 Both blocks use SessionStart, PostToolUse for Bash commits/pushes, and SubagentStart/Stop.
 Only Claude's PostToolUse matcher includes ExitPlanMode. Codex's `update_plan` is not
 an approval event; an approved plan is captured from the actual user conversation.
-SessionStart emits plain context; the other events emit `hookSpecificOutput` with
+SessionStart opens the board if needed and emits plain context; the other events emit `hookSpecificOutput` with
 `additionalContext`. The existing server owns cooldowns and board identity checks.
 
 ### Merge, repair, remove

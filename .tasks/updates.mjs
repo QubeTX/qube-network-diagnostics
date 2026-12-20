@@ -43,9 +43,25 @@ async function download(cache, version, asset) {
   if (!/^sha256:[a-f0-9]{64}$/.test(asset?.digest) || !(asset.size > 0 && asset.size <= 32 * 1024 * 1024))
     throw Error('Missing release checksum or invalid size');
   const url = 'https://github.com/' + repo + '/releases/download/v' + version + '/' + archive;
-  const response = await fetch(url, { signal: AbortSignal.timeout(90000) });
-  if (!response.ok) throw Error('Download HTTP ' + response.status);
-  const bytes = Buffer.from(await response.arrayBuffer());
+  // Allow a slow connection that is making progress, but fall back promptly on a stall.
+  const stalled = new AbortController();
+  const signal = AbortSignal.any([stalled.signal, AbortSignal.timeout(300000)]);
+  const timer = setTimeout(() => stalled.abort(), 15000);
+  const chunks = [];
+  let length = 0;
+  try {
+    const response = await fetch(url, { signal });
+    if (!response.ok) throw Error('Download HTTP ' + response.status);
+    for await (const chunk of response.body) {
+      timer.refresh();
+      length += chunk.length;
+      if (length > asset.size) throw Error('Unexpected release size');
+      chunks.push(chunk);
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+  const bytes = Buffer.concat(chunks);
   if (bytes.length !== asset.size || 'sha256:' + sha(bytes) !== asset.digest)
     throw Error('Release checksum mismatch');
 

@@ -125,9 +125,9 @@ To launch + open the board (what `/tasks-start` does): `node .tasks/board-server
 - In live mode, the source line is derived from `/api/ping.tasksPath` and carries the full
   canonical path + localhost origin in its tooltip. In `file://` mode the browser exposes only
   the selected handle's name, so the UI says **Selected file** instead of implying a full path.
-- Auto-open is **only** on the explicit `/tasks-start` launch (`ensure --open`). Hooks call
-  `ensure` **without** `--open`, so they revive the server silently and never pop a browser
-  tab every session.
+- SessionStart uses `node .tasks/board-server.mjs session` to open the verified board.
+  A connected dashboard or a recent concurrent open request prevents a duplicate tab.
+  Set `SHAUGHV_TASKS_NO_OPEN=1` for a headless host. Explicit `ensure --open` still opens the board.
 
 ## The board-maintenance hooks (written into the TARGET repo)
 
@@ -140,7 +140,7 @@ nested shell directory and paths with spaces work. It does not write settings it
 The server handles SessionStart, PostToolUse, SubagentStart, and SubagentStop. PostToolUse
 ignores commands other than git commit/push. Claude also recognizes ExitPlanMode; the
 Codex bridge explicitly excludes that approval interpretation. Per-type cooldowns remain
-30 seconds; SessionStart always supplies context. No hook opens a browser tab.
+30 seconds; SessionStart always supplies context. Only top-level session starts request a browser tab.
 
 ## TASKS.md format contract (server ↔ dashboard must agree)
 
