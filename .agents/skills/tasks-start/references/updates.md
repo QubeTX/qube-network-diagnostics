@@ -36,6 +36,20 @@ task commands skip release checks. The optional GitHub health view uses existing
   unverified download or silently claim the installation is current. Linux ZIP extraction
   uses `unzip`. macOS and Windows use the system `tar`.
 
+## User-wide tracking
+
+When the user chooses all projects, install the plugin or all seven skills for that account. From the installed tasks-start directory run `node assets/user.mjs codex` or `node assets/user.mjs claude` for the requested host. Verify `enabled`, `version`, `instructions` and `launcher`. The helper writes a single managed block into the active user instructions and saves a local copy of the tools. It honors CODEX_HOME and CLAUDE_CONFIG_DIR. A user SessionStart hook opens existing, matching boards without scanning or installing. Review the new hook in Codex with `/hooks` if prompted. A first-work check also opens the prepared board if needed. Use `--no-open` for maintenance. A marketplace download alone does not edit user instructions. For other agents with user instructions, use the same before-work policy with the installed setup helper in each trusted project.
+
+In a fresh session, before edits or work needing task tracking, run `node "<launcher>"` from the project root once. A specific folder can be given with `--project PATH`. Skip read-only requests and honor opt-outs. Never run this across a directory of unrelated repositories. The launcher checks GitHub once, caches verified releases for the account, and uses the installed copy when offline. Use `--offline` to skip the check.
+
+- **current** means continue immediately. Skip the setup guide, board history and repeat checks.
+- **installed**, **updated** or **repaired** means continue with the prepared project. New automatic boards stay private under `.tasks/`. Existing boards retain their settings. Linked worktrees use the primary board. Project skill files replaced by the launcher are backed up under `.tasks/secure/upgrades/`. Leave unrelated files and host caches alone.
+- If the result includes `project`, run task commands there. If an update is unavailable, mention that once. Surface setup errors concisely. Never overwrite a newer board, change tracking or retry in a loop.
+
+Use `node .tasks/board-server.mjs agent brief` only when needed to find existing work. Reuse a matching task, or create one. Report meaningful changes and finish verified work. Do not open a second tab, poll for updates or install per-project hooks during automatic setup. Use the explicit start flow to open the board.
+
+To remove the user SessionStart hook and standing instruction, rerun the matching `user.mjs` command with `--remove` before uninstalling the plugin. Project boards stay intact.
+
 ## Older installs and host refresh
 
 For a pre-updater version, or when asked to update the host's skill picker too, identify

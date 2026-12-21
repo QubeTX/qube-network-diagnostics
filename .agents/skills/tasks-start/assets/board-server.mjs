@@ -318,13 +318,18 @@ function probeRunning() {
 function openInBrowser(url) {
   try {
     const platform = process.platform;
+    const launch = (cmd, args) => {
+      const child = spawn(cmd, args, { detached: true, stdio: 'ignore' });
+      child.on('error', () => {}); // Headless sessions still get a verified local URL.
+      child.unref();
+    };
     if (platform === 'win32') {
       // `start` is a cmd builtin; the empty "" is the window title arg.
-      spawn('cmd', ['/c', 'start', '', url], { detached: true, stdio: 'ignore' }).unref();
+      launch('cmd', ['/c', 'start', '', url]);
     } else if (platform === 'darwin') {
-      spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+      launch('open', [url]);
     } else {
-      spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
+      launch('xdg-open', [url]);
     }
     return true;
   } catch {
@@ -530,7 +535,7 @@ async function serve({ open = false, port: requested } = {}) {
         // Identity, not just liveness: multiple boards can share one machine, and a port can be
         // inherited by another repo's board. Clients must match `root` before trusting this server.
         return send(res, 200, 'application/json', JSON.stringify({
-          ok: PING_TOKEN, ...identity, pid: process.pid, port, home: activity.home,
+          ok: PING_TOKEN, ...identity, pid: process.pid, port, home: activity.home, viewers: sseClients.size,
         }));
       }
 
@@ -1004,6 +1009,41 @@ async function ensure({ open = false } = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// Project hooks, user hooks and first-work checks can arrive together. Let one
+// caller open the browser and reuse connected dashboards across linked worktrees.
+async function sessionBoard() {
+  const dir = path.join(TASKS_DIR, SECURE_DIR_NAME);
+  fs.mkdirSync(dir, { recursive: true });
+  const lock = path.join(dir, '.opening');
+  let owner = false;
+  try {
+    const prior = fs.statSync(lock, { throwIfNoEntry: false });
+    if (prior && Date.now() - prior.mtimeMs > 12000) fs.rmSync(lock, { force: true });
+    fs.writeFileSync(lock, '', { flag: 'wx', mode: 0o600 });
+    owner = true;
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+  }
+  if (!owner) {
+    for (let i = 0; i < 32; i++) {
+      const running = await probeRunning();
+      if (running) return `http://127.0.0.1:${running.port}/`;
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+  }
+  try {
+    const url = await ensure();
+    const ping = await fetch(new URL('/api/ping', url), { redirect: 'error', signal: AbortSignal.timeout(1500) });
+    const info = await ping.json();
+    if (info.boardId !== boardIdentity().boardId) throw Error('Board identity mismatch');
+    if (!info.viewers && process.env.SHAUGHV_TASKS_NO_OPEN !== '1') openInBrowser(url);
+    return url;
+  } catch (error) {
+    if (owner) fs.rmSync(lock, { force: true });
+    throw error;
+  }
+}
+
 // hook — board-maintenance nudges (see references/board-server.md for the wiring)
 // ---------------------------------------------------------------------------
 
@@ -1084,10 +1124,12 @@ async function hook(event) {
   const reminder = reminderFor(ev, input, placeholder);
   if (!reminder) process.exit(0);
 
-  // We have a nudge: make sure the live board is up (silently — hooks never --open),
-  // then point the reminder at the real URL (the port may differ from the default).
-  let url = placeholder;
-  try { url = await ensure({ open: false }); } catch { /* board optional; still nudge */ }
+  // Only a top-level session may open a tab. Other events stay silent.
+  let url;
+  try {
+    const launch = event === 'SessionStart' && input?.source !== 'compact' && !input?.agent_id;
+    url = launch ? await sessionBoard() : await ensure();
+  } catch { return; }
   let text = reminder.text.split(placeholder).join(url);
   if (event==='SessionStart' && session && ![process.env.CODEX_THREAD_ID,process.env.CLAUDE_CODE_SESSION_ID].includes(session)
       && /^[a-zA-Z0-9_-]{1,100}$/.test(session))
@@ -1500,6 +1542,10 @@ switch (cmd) {
   case 'ensure':
     ensure({ open }).then((u) => { process.stdout.write(u + '\n'); process.exit(0); })
       .catch((e) => { console.error(e); process.exit(1); });
+    break;
+  case 'session':
+    sessionBoard().then((url) => { console.log(url); process.exit(0); })
+      .catch((e) => { console.error(e.message); process.exit(1); });
     break;
   case 'install':
     // NOT user-invocable — run by /tasks-start after copying assets. Always exits 0 (the offline

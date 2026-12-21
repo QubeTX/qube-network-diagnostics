@@ -5,6 +5,7 @@ import { sessionInfo } from './board-project.mjs';
 
 const usage = [
   'node .tasks/board-server.mjs agent <action>',
+  'home [overview|tasks|agents]   show or set the default view',
   'brief [ID] | checkin ID --by NAME --text UPDATE | checkout ID --by NAME',
   'Use --session KEY on task commands for distinct parallel sessions.',
   'read board | milestones | task ID | milestone ID | memory PATH | memory-tree',
@@ -50,6 +51,12 @@ export async function agent(argv, connect, origin) {
     return response.json();
   };
   const run = (words) => operate(words, async () => connection);
+  if (action === 'home') {
+    const home = id?.toLowerCase();
+    if (args.length > 2 || (id !== undefined && !['overview', 'tasks', 'agents'].includes(home)))
+      throw Error('Use home [overview|tasks|agents].');
+    return send('activity', { action: 'home', home });
+  }
   let result, closureError;
   if (action === 'brief') {
     if (id && !/^[a-z0-9]{2,8}$/.test(id)) throw Error('Supply a task ID.');

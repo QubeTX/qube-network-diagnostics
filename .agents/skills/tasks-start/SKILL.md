@@ -2,7 +2,7 @@
 name: tasks-start
 description: >
   Set up, open, repair, upgrade, or resume a shaughv-tasks board in a project folder.
-  Use for "set up my task board", "open my board", "resume my tasks", or tasks-start.
+  Use for "set up my task board", "use Tasks across projects", "open my board", "change my default board view", or tasks-start.
   Creates the local dashboard and shared workplace memory, preserves existing work,
   and resumes from the current task notes. Use tasks-create to add work and
   tasks-update to triage or sync an existing board.
@@ -24,6 +24,17 @@ provided files and return proposed updates. Do not claim to launch or change a l
 Resolve resources relative to this loaded skill. Keep all board-owned data and runtime
 files under `.tasks/`. `.tasks/CLAUDE.md` is the shared workplace-memory filename retained
 for compatibility; it belongs to the task system, not to one model or host.
+
+## Change the default view
+
+For a default-screen request, run `node .tasks/board-server.mjs agent home` in the project to read the setting. Append `overview`, `tasks` or `agents` to change it. Confirm the returned view and stop. This is local to the shared board. Ordinary tab navigation leaves the preference alone.
+
+## User-wide setup
+
+When installing for all projects, enable [on-demand tracking](references/updates.md#user-wide-tracking)
+once with `node "<loaded-skill-dir>/assets/user.mjs" codex` or `claude` for that host.
+Reuse a user installation. Never sweep other projects. If only setting up the account,
+stop after confirming the rule. Otherwise continue in the requested project.
 
 ## 1. Find the board and resume
 
@@ -49,8 +60,8 @@ Open that URL for the human. Use `--repair` to keep a stopped board stopped. New
 are shareable by default. Honor a personal-board request with `--local` on first setup.
 Existing tracking, meaningful titles, custom columns, and Markdown records take precedence.
 
-For the README's setup message, follow the project install in the linked quickstart and use
-the repository open in that chat. When the human requests hooks, run the helper with
+For the README's setup message, follow the selected scope in the agent quickstart.
+Use only the project open in that chat. When the human requests hooks, run the helper with
 `--hooks codex` or `--hooks claude` for the current tool. Verify the returned project, board
 URL and hook status. Complete a
 `needs-merge` result using the indicated project settings. Surface pending native review.

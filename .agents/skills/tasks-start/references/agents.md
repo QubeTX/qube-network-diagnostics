@@ -4,6 +4,7 @@ Run these from the selected project. The client starts or reuses its local board
 
 | Action after `node .tasks/board-server.mjs agent` | Effect |
 | --- | --- |
+| `home` / `home overview` / `home tasks` / `home agents` | Read or change the default screen. Map “board” to Tasks and “activity” to Agents. The saved choice is returned directly. |
 | `brief` / `brief ID` | Up to eight open tasks or one task’s latest context, open steps and checks. |
 | `checkin ID --by NAME --text UPDATE` | Start or update a longer session and save the same text as a task comment. |
 | `checkout ID --by NAME` | End this check-in without closing its task. |

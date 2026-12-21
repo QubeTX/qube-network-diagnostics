@@ -264,10 +264,12 @@ export function localActivity(board, broadcast, save) {
   function update(input) {
     const { key, task, tree, action } = input;
     if (action === 'home') {
+      if (input.home === undefined) return { home: state.home || 'overview' };
       if (!['overview', 'tasks', 'agents'].includes(input.home)) throw Error('Invalid starting view');
+      save(file, Buffer.from(JSON.stringify({ ...state, home: input.home })));
       state.home = input.home;
-      persist();
-      return {};
+      broadcast('home');
+      return { home: state.home };
     }
     if (!/^[a-f0-9]{24}$/.test(key) || !/^[a-f0-9]{24}$/.test(tree)) throw Error('Invalid session');
     const now = Date.now();
