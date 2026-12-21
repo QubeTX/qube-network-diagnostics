@@ -12,6 +12,8 @@ before marking a release gate done.
 
 ## Task management system
 
+Write task descriptions, comments, results and local check-ins and checkouts in plain English. Use `agent evidence` for technical details. Comment on discoveries, setbacks and fixes. Finish with the problem, how you investigated, the solution, what changed and what passed. Before a requested commit, use `node .tasks/board-server.mjs agent handoff [ID]` and include related tracked records and archives. Leave unfinished tasks open with the next step.
+
 Run `node .tasks/setup.mjs` to update and open the board. [Agent guide](https://github.com/RealEmmettS/shaughv-tasks/blob/main/AGENT-QUICKSTART.md)
 
 This repo uses the SHAUGHV `tasks-*` system. The board source of truth is

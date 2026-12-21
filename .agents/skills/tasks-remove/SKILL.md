@@ -7,6 +7,10 @@ argument-hint: "[--keep-tasks] [--dry-run]"
 
 # /tasks-remove
 
+Write task titles, descriptions, comments, results, check-ins and checkouts in plain English.
+Explain what someone noticed, what changed and how you know. Put useful technical details
+in `agent evidence ID --by NAME --text DETAILS`, hidden from board views. Never include secrets.
+
 Take down the `.tasks/` system **without losing what it learned.** The working memory and
 deep memory get promoted into the repo's `memory/` with pointers from both hosts' root instructions so the repo keeps the
 context permanently; then `.tasks/` is deleted. This is the inverse of `/tasks-start`.
@@ -48,7 +52,8 @@ Show the user exactly what will happen before touching anything:
   .tasks/CLAUDE.md      →  merge into ./memory/workplace.md; root host instructions point here
   .tasks/memory/        →  merge into ./memory/    (glossary.md, people/, projects/, context/)
   .tasks/TASKS.md       →  3 Active/To-Do + 1 evidence-debt Backlog → ## Open threads
-                           2 other Backlog items → PRESERVE or DISCARD (your choice); Completed dropped
+                           2 other Backlog items → PRESERVE or DISCARD (your choice)
+  .tasks/archive/       →  keep completed records in tasks-archive/ with the same privacy
   .tasks/MILESTONES.md  →  1 open milestone → ## Open threads (grouped with its open tasks)
   .tasks/secure/        →  NOT promoted — you'll choose: delete or relocate (never folded into CLAUDE.md)
   .tasks/vendor/, config.json, board-config.js, .board-version.json, .install-manifest.json, milestones/, board-server.mjs, dashboard.html → deleted with .tasks/
@@ -94,7 +99,7 @@ repo-level memory skill), target that instead — match the repo, don't impose `
 
 ## 5. Handle open tasks
 
-Tasks aren't "memory", so by default they don't survive teardown — but don't silently drop
+Open tasks need a separate plan for teardown — but don't silently drop
 open work:
 
 - **Default:** preserve each remaining **Active**, **Review**, and **To-Do** item as a compact typed entry
@@ -107,7 +112,11 @@ open work:
   deferred evidence debt, an unresolved acceptance obligation, or an open dependency/child of a
   preserved task or milestone. List the remaining Backlog titles/count in the plan and ask once
   whether to preserve them as compact open threads or discard them. No open Backlog item
-  disappears under the generic word “archive.” Completed history may be dropped unless requested.
+  disappears under the generic word “archive.” Preserve completed records by default.
+- Before removal, run `node .tasks/board-server.mjs archive-existing` and verify the snapshots.
+  Include the archive in the plan. Move it to `tasks-archive/` without overwriting prior snapshots.
+  For local boards use an ignored location and verify it. Keep session data out of the migration.
+  Remove only this board's local session file when uninstalling.
 - **Open milestones get the same treatment**, grouped: an `## Open threads` entry per
   still-open milestone — `Milestone: Phoenix GA (3/7 tasks done, target 2026-08-01)` — with
   its still-open child tasks nested beneath it, so the grouping survives as prose.
@@ -134,7 +143,7 @@ Before deleting, tear down what `/tasks-start` set up **outside** `.tasks/`:
   path the operator names, e.g. a gitignored `./.secure/`)? Never silently delete and never
   silently promote credentials.
 
-Then delete the `.tasks/` folder, including `dashboard.html`, `dashboard.css`, `workspace.js`, `board-project.mjs`, `.board-local.json`, `board-hooks.mjs`, `board-server.mjs`,
+Then delete the `.tasks/` folder, including `dashboard.html`, `dashboard.css`, `workspace.js`, `board-project.mjs`, `board-archive.mjs`, `.board-local.json`, `board-hooks.mjs`, `board-server.mjs`,
 `.board-version.json`, `config.json`, `board-config.js`, `MILESTONES.md` + `milestones/`, and everything the installer provisioned
 **inside** it — `vendor/`, any `node_modules/` / `package.json`, and
 `.install-manifest.json`. Because all of that lives under `.tasks/`,

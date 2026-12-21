@@ -7,6 +7,10 @@ user-invocable: false
 
 # Workplace Memory
 
+Write task titles, descriptions, comments, results, check-ins and checkouts in plain English.
+Explain what someone noticed, what changed and how you know. Put useful technical details
+in `agent evidence ID --by NAME --text DETAILS`, hidden from board views. Never include secrets.
+
 Use the [agent interface](../tasks-start/references/agents.md) for revision-checked edits alongside the human operator.
 
 In linked Git worktrees, use the agent client from this checkout. The primary checkout stores shared memory.

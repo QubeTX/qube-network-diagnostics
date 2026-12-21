@@ -7,6 +7,10 @@ argument-hint: "[--comprehensive]"
 
 # /tasks-update
 
+Write task titles, descriptions, comments, results, check-ins and checkouts in plain English.
+Explain what someone noticed, what changed and how you know. Put useful technical details
+in `agent evidence ID --by NAME --text DETAILS`, hidden from board views. Never include secrets.
+
 Keep `.tasks/TASKS.md` and `.tasks/memory/` current. Two modes:
 
 - **Default** — sync tasks from connected tools, triage stale items, check memory for gaps.
@@ -81,11 +85,10 @@ recurrence? retire or change the route? instrument? reschedule? move to Backlog?
 to `iterative-plan` if installed, otherwise split into a small, concretely demoable next action)?
 Surface semantic stagnation immediately; do not wait for the 30-day age threshold.
 
-**Clearing old Completed items archives milestone work first.** When tidying the Completed category
-(items older than ~a week), append each milestone-tagged task's line to its milestone's
-`## Completed` section in `.tasks/milestones/<id>.md` *before* removing it from
-`TASKS.md` — that's what keeps milestone progress from moving backward (see
-`tasks-management`). Delete the cleared tasks' detail files as usual.
+**Keep completed work intact.** The board files each completion under `.tasks/archive/`.
+Leave the checked rows and detail files in place for dependencies and milestone progress.
+A new page hides committed completions, or saved ones on a private board. Use `agent archive [ID]`
+to look up earlier work. Keep comment and result history when updating open work.
 
 ### 4. Decode tasks for memory gaps
 

@@ -7,6 +7,10 @@ user-invocable: false
 
 # Task Management
 
+Write task titles, descriptions, comments, results, check-ins and checkouts in plain English.
+Explain what someone noticed, what changed and how you know. Put useful technical details
+in `agent evidence ID --by NAME --text DETAILS`, hidden from board views. Never include secrets.
+
 Use the [agent interface](../tasks-start/references/agents.md) for revision-checked edits alongside the human operator.
 
 Start with `node .tasks/board-server.mjs agent brief ID` for a known task, or omit the ID
@@ -143,7 +147,7 @@ pull into Active. Park not-now ideas in Backlog.
 - Proper subtasks are for small required steps the operator should see and check off in the
   board UI; use each subtask's own description for subtask-specific detail, and the parent
   task description for context and reasoning.
-- Keep Completed for ~1 week, then clear old items (or let `/tasks-update` triage them).
+- Keep completed rows and notes intact. The next page hides archived completions once committed.
 
 ## Surfacing what matters (light prioritization)
 
@@ -163,26 +167,15 @@ overdue / due-today, then decide what to drop, defer, or delegate) rather than j
 the list. For breaking a fuzzy task into a demoable next step, use the `iterative-plan` skill
 if installed; otherwise break it into a small, concretely demoable next action yourself.
 
-## Separate clones and computers (tracked mode)
+## Work across devices
 
-When the board is **git-tracked** (see `/tasks-start`'s git choice), several operators and
-agents share one `TASKS.md`, `MILESTONES.md`, and detail tree. This is **async**
-collaboration through git — the live board's stale-write protection only covers the browser
-and the file on one machine. Three light conventions keep a shared board sane:
+Use local check-ins for presence. Record lasting discoveries, setbacks, resolutions and next steps
+in comments. Before closing, summarize the problem, investigation, chosen solution, implementation
+and test evidence. Look up previous completions with `agent archive [ID]`.
 
-- **Attribute Activity entries.** On a shared board, end each `## Activity` line with who
-  did it: `2026-07-02 14:02 — moved To-Do → Active (emmett)` or `(agent: codex)`. On
-  a solo board this is noise — skip it.
-- **Respect `(owner name)`.** The owner token names who's driving a task. Don't pick up or
-  rework someone else's Active task without checking first; set yourself as owner when you
-  claim unowned work you'll be driving.
-- **Merge conflicts are line-local by design.** One task per line means most conflicts are
-  two sides adding different lines — take both. When the *same* `#id` conflicts, it's one
-  item edited twice: reconcile the actual intent and supporting evidence; never assume the more advanced
-  state is correct. Preserve open verification until completion is supported. In detail files, `## Activity` is append-only — union both sides' lines and
-  re-sort by timestamp; for the description body, prefer the later edit and fold in
-  anything unique from the other side. Pull before a board session; commit after
-  meaningful task changes.
+When asked to commit, include the relevant tracked files from `agent handoff [ID]`. Keep partial work
+open. When resuming pushed work on another device, fast-forward the clean checkout from its upstream
+before edits and read `agent brief [ID]`. [Git handoff](../tasks-start/references/agents.md#git-handoff)
 
 ## Extracting tasks
 

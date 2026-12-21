@@ -1,12 +1,20 @@
 import fs from 'node:fs';
+import path from 'node:path';
+import { listArchive, readArchive } from './board-archive.mjs';
+import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import './board-records.js';
-import { sessionInfo } from './board-project.mjs';
+import { primaryProject, sessionInfo } from './board-project.mjs';
 
 const usage = [
   'node .tasks/board-server.mjs agent <action>',
   'home [overview|tasks|agents]   show or set the default view',
-  'brief [ID] | checkin ID --by NAME --text UPDATE | checkout ID --by NAME',
+  'archive [ID | FILE | --search WORDS]   recent completions or one full snapshot',
+  'Check-ins stay local. Comments and result notes travel with tracked tasks.',
+  'Use plain English for every task and update. Put technical details in evidence.',
+  'Finish with the problem, how you checked it, why and what changed, and how you verified it.',
+  'brief [ID] | checkin ID --by NAME --text UPDATE | checkout ID --by NAME [--text UPDATE]',
+  'handoff [ID]   show open work and changed Git records to review before a commit',
   'Use --session KEY on task commands for distinct parallel sessions.',
   'read board | milestones | task ID | milestone ID | memory PATH | memory-tree',
   'delete milestone ID --revision HASH (detail record only)',
@@ -17,9 +25,46 @@ const usage = [
   'claim ID --by NAME | move ID --to SECTION | complete ID | reopen ID',
   'comment ID --by NAME --text MESSAGE',
   'result ID --by NAME --text MESSAGE | finish ID --by NAME --text VERIFIED_RESULT',
-  'criterion ID --text MESSAGE',
+  'evidence ID --by NAME --text TECHNICAL_DETAILS | criterion ID --text MESSAGE',
   'Use --file PATH instead of stdin for write, or for the text of a new entry.',
 ].join('\n');
+
+// Read the index in the checkout that actually owns the live Markdown. The
+// configured install mode alone cannot tell us whether anyone committed it.
+function handoff(origin, id) {
+  const root = primaryProject(origin);
+  const git = (...args) => execFileSync('git', args, {
+    cwd: root, encoding: 'utf8', windowsHide: true, timeout: 4000,
+    stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' },
+  });
+  const info = root === origin ? {} : { sharedFrom: root };
+  const index = '.tasks/TASKS.md';
+  try {
+    if (!git('ls-files', '-z', '--', index))
+      return { ...info, records: 'local' };
+    const files = [], conflicts = [];
+    const status = git('status', '--porcelain=v2', '-z', '--branch', '--no-renames',
+      '--untracked-files=all', '--', index, '.tasks/MILESTONES.md', '.tasks/tasks', '.tasks/milestones', '.tasks/archive');
+    for (const line of status.split('\0')) {
+      if (line.startsWith('# branch.head ')) info.branch = line.slice(14);
+      if (line.startsWith('# branch.upstream ')) info.upstream = line.slice(18);
+      const offset = { '1': 8, '?': 1, u: 10 }[line[0]];
+      if (!offset) continue;
+      const file = line.split(' ').slice(offset).join(' ');
+      if (!/^\.tasks\/(?:TASKS|MILESTONES|(?:tasks|milestones)\/[a-z0-9]{2,32}|archive\/[a-z0-9]{2,32}--(?:[\dTZ-]+|import)--[a-f0-9]{16})\.md$/.test(file)) continue;
+      if (line[0] === 'u') conflicts.push(file);
+      else if (file === index || file === '.tasks/tasks/' + id + '.md' || file.startsWith('.tasks/archive/' + id + '--')) files.unshift(file);
+      else files.push(file);
+    }
+    return {
+      ...info, records: 'tracked', changed: files.slice(0, 12),
+      ...(files.length > 12 && { moreChanged: files.length - 12 }),
+      ...(conflicts.length && { conflicts: conflicts.slice(0, 6) }),
+    };
+  } catch {
+    return { ...info, records: fs.existsSync(path.join(root, '.git')) ? 'unknown' : 'local' };
+  }
+}
 
 export async function agent(argv, connect, origin) {
   let args = [...argv];
@@ -30,6 +75,11 @@ export async function agent(argv, connect, origin) {
   if (session >= 0 && !explicit) throw Error('Supply a session key.');
   const [action, id] = args;
   if (!action || action === 'help' || action === '--help') return { usage };
+  if (action === 'archive') {
+    const board = path.join(primaryProject(origin), '.tasks');
+    if (id === '--search' ? !args[2] || args.length !== 3 : args.length > 2) throw Error(usage);
+    return !id || id === '--search' ? { entries: listArchive(board, args[2], 10) } : readArchive(board, id);
+  }
   const byIndex = args.findIndex((arg, i) => arg === '--by' && i % 2 === (args[0] === 'create' ? 1 : 0));
   const by = byIndex >= 0 ? args[byIndex + 1] : '';
   const identity = sessionInfo(
@@ -58,8 +108,11 @@ export async function agent(argv, connect, origin) {
     return send('activity', { action: 'home', home });
   }
   let result, closureError;
-  if (action === 'brief') {
+  if (action === 'brief' || action === 'handoff') {
     if (id && !/^[a-z0-9]{2,8}$/.test(id)) throw Error('Supply a task ID.');
+    if (args.length > 2) throw Error(usage);
+    const git = action === 'handoff' ? handoff(origin, id) : undefined;
+    if (git?.conflicts) return { git };
     const board = await run(['read', 'board']);
     let stage = '';
     const rows = [];
@@ -86,11 +139,19 @@ export async function agent(argv, connect, origin) {
       const rank = (r) => ({ review: 1, active: 2, 'to-do': 3 })[r.stage.toLowerCase()] || 4;
       result = { open: rows.length, tasks: rows.sort((a, b) => rank(a) - rank(b)).slice(0, 8) };
     }
-  } else if (action === 'checkout') {
+    if (git) result.git = git;
+  } else if (action === 'checkout' || action === 'checkin') {
     if (!/^[a-z0-9]{2,8}$/.test(id)) throw Error('Supply a task ID.');
-    result = { ok: true, id };
+    if (action === 'checkin' || args.length > 4) {
+      const source = args.findIndex((arg, i) => i >= 2 && i % 2 === 0 && ['--file','--text'].includes(arg));
+      if (!by?.trim() || args.length !== 6 || source < 0 || !args[source + 1]?.trim()) throw Error(usage);
+      if (args[source] === '--file') args.splice(source, 2, '--text', fs.readFileSync(args[source + 1], 'utf8'));
+      const board = action === 'checkin' ? await run(['read', 'board']) : null;
+      if (board && !board.markdown.split(/\r?\n/).some(line => line.startsWith('- [ ]') && line.trimEnd().endsWith('#' + id)))
+        throw Error('Check in on an open task.');
+    }
+    result = { ok: true, id, local: true };
   } else {
-    if (action === 'checkin') args[0] = 'comment';
     if (action === 'finish') args[0] = 'result';
     if (['comment', 'result'].includes(args[0])) {
       const fileIndex = args.findIndex((arg, i) => i >= 2 && i % 2 === 0 && arg === '--file');
@@ -123,7 +184,8 @@ export async function agent(argv, connect, origin) {
           text,
         }),
       );
-    } catch {
+    } catch (error) {
+      if (action === 'checkin' || action === 'checkout') throw error;
       result.activity = 'Session status unavailable';
     }
   }
@@ -142,7 +204,7 @@ async function operate(args, connect, certified) {
   if (!action || action === 'help' || action === '--help') return { usage };
   const boardAction = ['claim', 'create', 'move', 'complete', 'reopen'].includes(action);
   if (action === 'create' && resource) rest.unshift(resource);
-  const quick = boardAction || ['comment', 'result', 'criterion'].includes(action);
+  const quick = boardAction || ['comment', 'result', 'evidence', 'criterion'].includes(action);
   if (action === 'delete' && resource !== 'milestone') throw Error(usage);
   if (!quick && !['read', 'write', 'delete'].includes(action)) throw Error(usage);
   const kind = quick ? (boardAction ? 'board' : 'task') : resource;

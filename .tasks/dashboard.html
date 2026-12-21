@@ -55,6 +55,7 @@
               <select id="themeToggle" aria-label="Appearance"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
             </label>
             <button id="projectBrief" hidden>Agent brief</button>
+            <button id="openArchive" hidden>Archive</button>
             <button id="addMilestone" hidden>New milestone</button>
             <button id="openTaskBtn">Select File</button><button id="openMemoryBtn" style="display:none">Open Folder</button>
           </div>
@@ -89,6 +90,10 @@
       <div class="task-results" id="taskResults" hidden><span id="taskResultCount" role="status" aria-live="polite"></span><button id="clearTaskFilters" hidden>Clear filters</button></div>
       <div class="filter-empty" id="filterEmpty" hidden>No tasks match. Try another search or clear your filters.</div>
       <div class="milestone-rail" id="milestoneRail" style="display: none;"></div>
+      <div class="quiet-state" id="emptyTasks">
+        <h2>No tasks on the board</h2>
+        <div><button class="primary" id="firstTask">Add task</button><button id="emptyArchive" hidden>View archive</button></div>
+      </div>
       <div class="list-view" id="listView" style="display: none;"></div>
       <div class="board" id="board">
         <div class="empty-state" id="boardEmptyState" style="width: 100%;">
@@ -186,6 +191,17 @@
     </div>
   </div>
 
+  <dialog id="archiveDialog" class="app-dialog" aria-labelledby="archiveTitle">
+    <div class="archive-bar">
+      <button id="archiveBack" hidden>← Archive</button>
+      <h2 id="archiveTitle">Archive</h2>
+      <button class="modal-close" id="archiveClose" aria-label="Close archive">&times;</button>
+    </div>
+    <input type="search" id="archiveSearch" aria-label="Search archive" placeholder="Search by title or #id">
+    <div id="archiveList"></div>
+    <article id="archiveRecord" class="tm-desc-rendered" hidden></article>
+    <button class="tm-btn" id="archiveOriginal" hidden>Open task</button>
+  </dialog>
   <dialog id="recordEditor" class="app-dialog record-dialog" aria-labelledby="recordHeading">
     <h2 id="recordHeading"></h2>
     <label id="authorField">Author<input id="entryAuthor" autocomplete="name"></label>
@@ -595,6 +611,7 @@
           }
 
           currentTask = {
+            archiveKey: id || line,
             id,
             needs,
             milestoneId,
@@ -772,9 +789,14 @@
 
     // The section arrays filtered by the active milestone filter — the one lens every
     // tasks surface (board, list, counts) renders through.
+    let archivedAtOpen = new Set();
+    function onCurrentBoard(t) {
+      return !t.checked || taskInconsistent(t) || !archivedAtOpen.has(t.archiveKey || t.id);
+    }
     function visibleTasks(sectionId) {
       const arr = tasks[sectionId] || [];
       return arr.filter(t => {
+        if (!onCurrentBoard(t)) return false;
         if (activeMilestoneFilter && t.milestoneId !== activeMilestoneFilter) return false;
         if (ownerFilter && (ownerFilter === '__unassigned__' ? Boolean(t.owner) : t.owner !== ownerFilter)) return false;
         if (taskFilter === 'open' && t.checked) return false;
@@ -802,9 +824,13 @@
       document.getElementById('taskTools').hidden = !available;
       document.getElementById('projectBrief').hidden = !available;
 
-      const all = allTasks();
+      const all = allTasks().filter(onCurrentBoard);
       const visible = sections.flatMap(s => visibleTasks(s.id));
       const filtered = Boolean(taskSearch || taskFilter !== 'all' || ownerFilter || activeMilestoneFilter);
+      const panel = document.getElementById('tasksPanel');
+      panel.classList.toggle('board-clear', available && !all.length && !filtered);
+      panel.classList.toggle('few-tasks', visible.length > 0 && visible.length <= 5);
+      document.getElementById('emptyArchive').hidden = !archivedAtOpen.size;
       document.getElementById('taskResults').hidden = !available || !filtered;
       const ownerSelect = document.getElementById('ownerFilter');
       const owners = [...new Set(all.map(t => t.owner).filter(Boolean))].sort((a,b) => a.localeCompare(b));
@@ -839,8 +865,10 @@
       document.getElementById('taskComposer').hidden = true;
       document.getElementById('taskComposer').reset();
       document.getElementById('newTaskBtn').setAttribute('aria-expanded', 'false');
-      document.getElementById('newTaskBtn').focus();
+      document.getElementById(document.getElementById('tasksPanel').classList.contains('board-clear') ? 'firstTask' : 'newTaskBtn').focus();
     }
+    document.getElementById('firstTask').onclick = () => showTaskComposer();
+    document.getElementById('emptyArchive').onclick = () => document.getElementById('openArchive').click();
     document.getElementById('newTaskBtn').addEventListener('click', () => showTaskComposer());
     document.getElementById('cancelNewTask').addEventListener('click', hideTaskComposer);
     document.getElementById('taskComposer').addEventListener('keydown', e => {
@@ -1805,8 +1833,8 @@
 
     function renderTasks() {
       document.querySelectorAll('.flip-ghost').forEach(ghost => ghost.getAnimations().forEach(animation => animation.cancel()));
+      for (const t of allTasks()) if (!t.checked) archivedAtOpen.delete(t.archiveKey || t.id);
       refreshTaskTools();
-      projectUI?.paint();
       if (currentView === 'board') {
         // FLIP: snapshot card positions BEFORE the DOM is rebuilt, then animate the deltas.
         const prevRects = (board && board.children.length > 0) ? captureCardRects() : null;
@@ -1817,6 +1845,7 @@
         renderList();
         rollCounts(listView);
       }
+      projectUI?.paint();
       // Milestone progress derives from task state — keep the rail in step with the board.
       if (SERVER_MODE) renderMilestoneRail();
       document.querySelectorAll('[data-task-id]').forEach(el => {
@@ -2633,7 +2662,17 @@
       }
       statsHtml += '</div>';
 
-      const claudeContent = renderMarkdownToHtml(memoryData.claudeMd.content.replace(/^<!-- tasks-bootstrap: [^>]*-->\s*/,''));
+      const source = memoryData.claudeMd.content;
+      // Keep the starter template available for editing without displaying empty tables.
+      if (source.includes('<!-- tasks-bootstrap: pending -->') &&
+          !source.split(/\r?\n/).some(line => line.trim() &&
+            !/^(?:<!-- tasks-bootstrap: pending -->|> Secrets belong in the OS keychain, environment, or ignored secure\/ folder\.|# Workplace memory|## (?:Me|People|Terms|Projects|Preferences)|\| (?:Name \| Role|Project \| Context|Term \| Meaning|--- \| ---) \|)$/.test(line.trim()))) {
+        memoryContentContainer.innerHTML = statsHtml +
+          '<div class="quiet-state"><h2>What should agents remember?</h2>' +
+          '<button class="primary" data-memory-action="edit" data-file="CLAUDE.md" data-type="claudeMd">Add project notes</button></div>';
+        return;
+      }
+      const claudeContent = renderMarkdownToHtml(source.replace(/^<!-- tasks-bootstrap: [^>]*-->\s*/,''));
 
       memoryContentContainer.innerHTML = `
         ${statsHtml}
@@ -3731,7 +3770,7 @@
         if (mode) openRecordEditor(mode);
       };
       const records = document.getElementById('tmRecordSections');
-      if (detailsReady) for (const block of tmDetail.blocks.filter(block => block.kind === 'other')) {
+      if (detailsReady) for (const block of tmDetail.blocks.filter(block => block.kind === 'other' && !ShaughvTaskRecords.agentOnly(block.name))) {
         const current = /^(status|current status|next actions?|plan|comments|results)$/i.test(block.name);
         const section = document.createElement('details'); section.className = 'task-record-section'; section.open = current;
         const heading = document.createElement('summary'); heading.textContent = block.name;
@@ -4437,15 +4476,17 @@
             t.needs?.length && 'needs ' + t.needs.map(id=>'#'+id).join(', ')
           ].filter(Boolean).join(' · ')),
           '', 'Check current details with node .tasks/board-server.mjs agent brief ID before editing.',
-          'Save the result and close verified work. Use Review for decisions.',
+          'Write tasks and updates in plain English. Keep technical details in Evidence. Explain what changed and how you verified it before closing.',
           'Snapshot ' + new Date().toISOString() + ' · ' + guideUrl] : [];
         editingRecord = { mode, task, source };
         document.getElementById('recordHeading').textContent = {brief:'Project handoff',comment:'Add a comment',result:'Post a result',record:'Edit task record'}[mode];
         document.getElementById('authorField').hidden = brief || mode === 'record';
         try { entryAuthor.value = localStorage.getItem('shaughv-tasks-operator') || ''; } catch { entryAuthor.value = ''; }
-        document.getElementById('entryLabel').textContent = {brief:'Agent brief',comment:'Comment',result:'Result and evidence',record:'Markdown'}[mode];
-        entryText.value = brief ? lines.join('\n') : mode === 'record' ? source.body : '';
+        document.getElementById('entryLabel').textContent = {brief:'Agent brief',comment:'Comment',result:'Result',record:'Markdown'}[mode];
+        entryText.value = brief ? lines.join('\n') : mode === 'record' ? ShaughvTaskRecords.splitRecord(source.body).visible : '';
         entryText.readOnly = brief;
+        entryText.placeholder = mode === 'result' ? 'In plain English, what went wrong? How did you find the cause, what did you change and how did you check it?' :
+          mode === 'comment' ? 'What did you learn, what got in the way, or what worked?' : '';
         document.getElementById('entryFeedback').textContent = '';
         document.getElementById('entryCancel').textContent = brief ? 'Close' : 'Cancel';
         entrySave.textContent = brief ? 'Copy brief' : 'Save';
@@ -4467,7 +4508,7 @@
           await navigator.clipboard.writeText(entryText.value); showStatus('Project brief copied');
         } else {
           const base = mode === 'record' ? source : await readTaskDetail(task.id);
-          const body = mode === 'record' ? entryText.value : ShaughvTaskRecords.append(base.body, mode, entryText.value, entryAuthor.value);
+          const body = mode === 'record' ? ShaughvTaskRecords.editVisible(base.body, entryText.value) : ShaughvTaskRecords.append(base.body, mode, entryText.value, entryAuthor.value);
           await writeTaskDetail(task.id, body, base.revision, base.body);
           if (mode !== 'record') try { localStorage.setItem('shaughv-tasks-operator',entryAuthor.value.trim()); } catch {}
           if (tmTask === task) await loadTaskDetailForModal(task);
@@ -4499,9 +4540,11 @@
           '', 'Agent guide: ' + guideUrl, '', '## Saved task notes', detail.body || 'No additional notes.', '',
           `Snapshot copied ${new Date().toISOString()}. Source: .tasks/TASKS.md and .tasks/tasks/${task.id}.md.`,
           'Re-read the current project files before applying changes. If you cannot access them, propose updates for review; do not claim the live board changed.'];
+        const writing = 'Use plain English for task notes and local updates. Keep technical details in Evidence.';
+        lines.push(writing);
         const compact = [lines[0], boardTitle + ' · ' + status + (task.owner ? ' · ' + task.owner : ''),
           task.note, (task.needs || []).length && lines[7], ...openSubtasks(task).slice(0,4).map(s=>'[ ] '+s.text),
-          ShaughvTaskRecords.compact(detail.body).summary, 'Check current task #'+task.id+' before editing.'].filter(Boolean);
+          ShaughvTaskRecords.compact(ShaughvTaskRecords.splitRecord(detail.body).visible).summary, 'Check current task #'+task.id+' before editing.', writing].filter(Boolean);
         await navigator.clipboard.writeText((event.shiftKey ? lines : compact).join('\n'));
         button.textContent = 'Copied'; showStatus('Handoff copied. Paste it into Codex or ChatGPT to continue.');
         setTimeout(() => { button.textContent = 'Copy handoff'; }, 1800);
@@ -5399,7 +5442,7 @@
         // Verify the canonical server root before reading any content. Milestones then load
         // before tasks so task-id backfill sees the full used-id pool.
         if (!await loadBoardIdentityFromServer()) return;
-        await loadMilestonesFromServer();
+        await Promise.all([loadMilestonesFromServer(), prepareArchive()]);
         await loadTasksFromServer(true);
         if (sourceMismatch || !taskFileName) return;
         projectUI = createProjectUI();

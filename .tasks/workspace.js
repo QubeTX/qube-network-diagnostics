@@ -30,11 +30,12 @@ function createProjectUI() {
   const link = (tab, text) => '<button class="jump" data-goto="' + tab + '">' + text + ' →</button>';
   const heading = (title, more = '') => '<div class="sum-head"><h2>' + title + '</h2>' + more + '</div>';
   const taskAttr = (t) => ' data-open="' + esc(t.id) + '"';
-  function row(t) {
+  function row(t, roomy) {
     const needs = unmetNeeds(t).map((id) => (taskById(id) ? '#' + id : 'missing #' + id));
     const state = isBlocked(t) && !t.checked ? 'blocked' : t.section;
     const check = info.checks?.[t.id];
     const details = [
+      roomy && (t.note || t.subtasks.find(s => !s.checked)?.text),
       needs.length && !t.checked && 'Needs ' + needs.join(', '),
       check && (check.open ? check.open + ' open check' + (check.open === 1 ? '' : 's') : 'Checks resolved'),
     ].filter(Boolean);
@@ -100,7 +101,7 @@ function createProjectUI() {
     const updates = info.recent
       .filter(
         (e) =>
-          taskById(e.id) &&
+          taskById(e.id) && onCurrentBoard(taskById(e.id)) &&
           e !== shown.outcome &&
           !shown.sessions.some(
             (s) => s.task === e.id && s.by === e.by && s.history.some((h) => h.entry.slice(0, 300) === e.text),
@@ -216,9 +217,10 @@ function createProjectUI() {
       .join('');
     return (
       '<section class="checkins">' +
-      heading('Agent check-ins', full ? '' : link('agents', 'History')) +
+      (cards || collision ? heading('Agent check-ins', full ? '<button class="jump" data-brief>Agent brief →</button>' : link('agents', 'History')) : '') +
       collision +
-      (cards || (full ? '<p>No check-ins yet.</p>' + link('tasks', 'View tasks') : '')) +
+      (cards || (full ? '<div class="quiet-state"><h2>No agents have checked in</h2>' +
+        '<button data-brief>Prepare agent brief</button></div>' : '')) +
       '</section>'
     );
   }
@@ -285,7 +287,7 @@ function createProjectUI() {
   }
   function connected() {
     const items = info.trees.filter(
-      (tree) => Object.keys(tree.remote || {}).length || (info.trees.length === 1 && !info.sessions.length),
+      (tree) => Object.keys(tree.remote || {}).length || info.trees.length <= 3 || tree.count,
     );
     if (!items.length) return '';
     return (
@@ -328,10 +330,28 @@ function createProjectUI() {
     );
   }
   function paint() {
+    if (activeMainTab === 'tasks') {
+      // Update the existing cards without disturbing a drag, edit or scroll position.
+      for (const card of el('board').querySelectorAll('.task-card[data-id]')) {
+        const update = info.recent.find(e => e.id === card.dataset.id);
+        let preview = card.querySelector('.card-update');
+        if (!update || card.querySelector('.card-note')) {
+          preview?.remove();
+          continue;
+        }
+        if (!preview) {
+          preview = document.createElement('p');
+          preview.className = 'card-update';
+          card.querySelector('.card-byline')?.before(preview);
+        }
+        if (preview.textContent !== update.text) preview.textContent = update.text;
+      }
+      return;
+    }
     const full = activeMainTab === 'agents';
     if (!full && activeMainTab !== 'overview') return;
     const panel = el(activeMainTab + 'Panel');
-    const all = allTasks();
+    const all = allTasks().filter(onCurrentBoard);
     const open = all.filter((t) => !t.checked);
     const rank = (t) => (isBlocked(t) ? 2 : ({ review: 0, active: 1, 'to-do': 3, backlog: 5 }[t.section] ?? 4));
     const shown = { sessions: [] };
@@ -339,19 +359,25 @@ function createProjectUI() {
     const rows = (
       open.length ? open.filter((t) => t !== shown.task).sort((a, b) => rank(a) - rank(b)) : all
     ).slice(0, 8);
-    const next =
+    const idle = !all.length;
+    const empty = '<section class="quiet-state"><h2>' + (archivedAtOpen.size ? 'All caught up' : 'No tasks yet') +
+      '</h2><div><button class="primary" data-create>New task</button>' +
+      (archivedAtOpen.size ? '<button data-archive>View archive</button>' : '') + '</div></section>';
+    const next = idle ? empty :
       focus && !rows.length
         ? ''
         : '<section class="task-preview">' +
           heading('Tasks', link('tasks', 'Open board')) +
-          (rows.length
-            ? rows.map(row).join('')
-            : '<button class="text-action" data-create>Add your first task →</button>') +
+          rows.map(t => row(t, rows.length <= 4)).join('') +
           '</section>';
     const reports = checkins(full, shown);
     const feed = recent(full ? 12 : 5, shown);
-    const left = full ? reports : focus + next;
-    const right = full ? focus + feed : reports + connected() + feed;
+    const small = rows.length <= 3 && !focus && !idle;
+    const left = full ? reports : focus + next + (small ? feed : '');
+    const right = full ? focus + (feed || (!idle ? next : connected()))
+      : reports + connected() + (small ? '' : feed);
+    el('addFromHome').hidden = full || idle;
+    panel.classList.toggle('quiet', full ? !shown.sessions.length && !focus && !feed && rows.length < 4 : idle && !reports);
     const html =
       (offline ? '<p role="status">Project updates unavailable. Showing saved information.</p>' : '') +
       '<div class="summary-grid' +
@@ -499,6 +525,8 @@ function createProjectUI() {
         if (task) openTaskModal(task);
         else if (btn.dataset.goto) switchMainTab(btn.dataset.goto);
         else if (btn.hasAttribute('data-create')) create();
+        else if (btn.hasAttribute('data-brief')) openRecordEditor('brief');
+        else if (btn.hasAttribute('data-archive')) el('openArchive').click();
         else if (btn.hasAttribute('data-repo'))
           setTimeout(() => el('repoMenu').querySelector('summary').click(), 0);
       };
@@ -519,4 +547,96 @@ function createProjectUI() {
     return switchMainTab(homeViews.includes(pref) ? pref : 'overview');
   }
   return { start, refresh, paint, syncHome };
+}
+
+// The set of completed cards put away is fixed when this page opens. A Git
+// commit or another worker's edit must never remove cards from the current tab.
+async function prepareArchive() {
+  const el = id => document.getElementById(id);
+  const dialog = el('archiveDialog'), search = el('archiveSearch'), list = el('archiveList');
+  const record = el('archiveRecord'), back = el('archiveBack'), original = el('archiveOriginal');
+  let entries = [], selected = null, request = 0;
+  async function read(query) {
+    const response = await fetch('/api/archive' + query, { cache: 'no-store', headers: serverWriteHeaders() });
+    verifyServerResponse(response);
+    if (!response.ok) throw Error('Could not read the archive.');
+    return response.json();
+  }
+  function render() {
+    list.replaceChildren();
+    const words = search.value.toLowerCase().trim().split(/\s+/);
+    for (const entry of entries) {
+      const haystack = ('#' + entry.id + ' ' + entry.title).toLowerCase();
+      if (!words.every(word => haystack.includes(word))) continue;
+      const button = document.createElement('button');
+      const title = document.createElement('span'), date = document.createElement('span');
+      title.textContent = entry.title || '#' + entry.id;
+      date.textContent = (entry.time ? new Date(entry.time).toLocaleDateString() + '  ' : '') + '#' + entry.id;
+      button.append(title, date);
+      button.onclick = () => showRecord(entry, button);
+      list.append(button);
+    }
+    if (!list.childElementCount) list.textContent = entries.length ? 'No matches.' : 'No completed tasks yet.';
+  }
+  async function showRecord(entry, button) {
+    const token = ++request;
+    selected = button;
+    list.hidden = search.hidden = true;
+    record.hidden = back.hidden = false;
+    el('archiveTitle').textContent = '#' + entry.id;
+    record.textContent = 'Loading…';
+    back.focus();
+    try {
+      const item = await read('?file=' + encodeURIComponent(entry.file));
+      if (token !== request) return;
+      el('archiveTitle').textContent = entry.title || '#' + entry.id;
+      const line = item.markdown.split(/\r?\n/, 5)[4] || '';
+      const note = line.replace(/^- \[[xX]\] \*\*.*?\*\*\s*-?\s*/, '')
+        .replace(/\s*\((?:owner|ms|needs|agent)\s+[^)]+\)/gi, '').replace(/\s*#[a-z0-9]+\s*$/i, '').trim();
+      const body = (line.startsWith('- [') && line.includes('**') && note ? note + '\n\n' : '') +
+        ShaughvTaskRecords.splitRecord(item.markdown).visible
+        .replace(/^# Task #[a-z0-9]+\r?\n\r?\n[^\r\n]*\r?\n\r?\n- \[[xX]\] [^\r\n]*\r?\n?/, '')
+        .replace(/^- (\d{4}-\d\d-\d\dT\S+) — /gm, (_, iso) =>
+          '- ' + new Date(iso).toLocaleString(undefined, {month:'short', day:'numeric', hour:'numeric', minute:'2-digit'}) + ' · ');
+      const date = document.createElement('p');
+      date.className = 'archive-date';
+      date.textContent = (entry.time ? 'Completed ' + new Date(entry.time).toLocaleString() : 'Previously completed') + ' · #' + entry.id;
+      record.innerHTML = renderTaskMarkdown(body);
+      record.prepend(date);
+      record.scrollTop = 0;
+      const task = taskById(entry.id);
+      original.hidden = !task || entries.find(e => e.id === entry.id) !== entry;
+      original.onclick = () => { dialog.close(); openTaskModal(taskById(entry.id)); };
+    } catch (e) { record.textContent = e.message; }
+  }
+  function showList() {
+    request++;
+    el('archiveTitle').textContent = 'Archive';
+    original.hidden = record.hidden = back.hidden = true;
+    list.hidden = search.hidden = false;
+    if (selected?.isConnected) selected.focus();
+    else search.focus();
+  }
+  search.oninput = render;
+  back.onclick = showList;
+  el('archiveClose').onclick = () => dialog.close();
+  dialog.onclose = () => { request++; el('settingsMenu').querySelector('summary').focus(); };
+  el('openArchive').hidden = false;
+  el('openArchive').onclick = async () => {
+    selected = null;
+    search.value = '';
+    entries = [];
+    list.textContent = 'Loading…';
+    dialog.showModal();
+    showList();
+    const token = request;
+    try {
+      const items = await read('');
+      if (token !== request) return;
+      entries = items;
+      render();
+    } catch (e) { list.textContent = e.message; }
+  };
+  try { archivedAtOpen = new Set(await read('?hidden')); }
+  catch { /* Keep all cards visible if the archive is unavailable. */ }
 }

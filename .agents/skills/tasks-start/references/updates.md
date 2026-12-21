@@ -10,7 +10,9 @@ push or change branches as part of starting or updating Tasks.
    is missing and the project already has the launcher, run `node .tasks/setup.mjs` in
    that checkout. Add `--repair` for an upgrade that should leave a stopped board stopped.
    Use `--offline` when the user wants to skip the release check.
-2. Check the JSON once. Confirm `project`, `board`, `version`, `assets`, and any
+2. Check the JSON once. `records` reports whether Git already tracks this board.
+   `sharedFrom` identifies the primary checkout. Leave a linked checkout’s
+   `preservedSnapshot` alone. Setup backfills completed records without staging anything. Confirm `project`, `board`, `version`, `assets`, and any
    `sharedFrom`, `preservedSnapshot` or hook result. If `update.skills` is returned,
    resolve subsequent skill files and references there. Read the updated
    `tasks-start/SKILL.md` from that directory once when newly installed. Continue at

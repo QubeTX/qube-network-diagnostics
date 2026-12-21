@@ -24,6 +24,7 @@ const files = [
   'board-server.mjs',
   'board-hooks.mjs',
   'board-agent.mjs',
+  'board-archive.mjs',
   'board-records.js',
 ];
 const { values } = parseArgs({
@@ -163,6 +164,12 @@ async function setup() {
     }
   }
   try {
+    // Never repair over a merge in progress, including a conflict in the primary worktree.
+    if (repo.status === 0) for (const root of new Set([project, checkout])) {
+      const merged = git(root, 'ls-files', '-u', '--', '.tasks', '.agents/skills/tasks-*',
+        '.codex/skills/tasks-*', '.claude/skills/tasks-*');
+      if (merged.stdout?.length) throw Error('Resolve Tasks merge conflicts before updating this board.');
+    }
     const bundled = new Map(files.map((file) => [file, fs.readFileSync(path.join(assets, file))]));
     let automatic, state, skills;
     if (values.auto) {
@@ -176,6 +183,9 @@ async function setup() {
     fs.mkdirSync(board, { recursive: true });
     const at = (name) => path.join(board, name);
     const config = json(at('config.json'));
+    const records = repo.status !== 0 ? 'local' :
+      git(project, 'ls-files', '--error-unmatch', '--', '.tasks/TASKS.md').status === 0 ? 'tracked' : 'local';
+    const location = { records, ...(linked && { sharedFrom: project }), ...(separateRecords && { preservedSnapshot: localDir }) };
     const manifest = jsonIfValid(at('.install-manifest.json'));
     const stored = [
       jsonIfValid(at('.board-version.json')).pluginVersion,
@@ -187,7 +197,7 @@ async function setup() {
     if (automatic && state.ready && config.pluginVersion === sourceVersion &&
         manifest.pluginVersion === sourceVersion && manifest.status === 'complete') {
       skills = automatic.refreshSkills(checkout, assets, sourceVersion, write);
-      return { project: checkout, status: skills ? 'repaired' : 'current', version: sourceVersion, skills };
+      return { project: checkout, status: skills ? 'repaired' : 'current', version: sourceVersion, skills, ...location };
     }
     const server = (...args) =>
       execFileSync(process.execPath, [at('board-server.mjs'), ...args], {
@@ -277,12 +287,13 @@ async function setup() {
     write(at('board-config.js'), 'window.SHAUGHV_TASKS_BOARD = ' + JSON.stringify({ boardTitle: title }) + ';\n');
     const tier = launcher && !values.offline ? ['--tier', 'vendor'] : ['--offline'];
     const install = JSON.parse(server('install', ...tier, '--no-global', '--json'));
+    server('archive-existing');
     if (!install.ok || !install.total || install.provisioned !== install.total)
       throw Error('Incomplete board assets. Restore the full skill bundle and rerun setup.');
     // Track only the verified distribution. A clone must render with no network,
     // even when the project ignores vendor directories or normalizes line endings.
     if (tracking === 'tracked') {
-      const allow = ['!/vendor/', '/vendor/**', '!/vendor/**/', ...install.assets.map(({ path }) => '!/vendor/' + path)];
+      const allow = ['!/archive/', '!/archive/*.md', '!/vendor/', '/vendor/**', '!/vendor/**/', ...install.assets.map(({ path }) => '!/vendor/' + path)];
       appendLines(at('.gitignore'), allow);
       appendLines(at('.gitattributes'), ['vendor/** binary']);
     }
@@ -311,7 +322,7 @@ async function setup() {
     }
     write(at('config.json'), JSON.stringify(config, null, 2) + '\n');
     const instruction =
-      '\n## Task management system\n\nRun `node .tasks/setup.mjs` to update and open the board. Use \x60node .tasks/board-server.mjs agent brief\x60 (or \x60brief ID\x60) for shared tasks across worktrees. Track edits on a task. After verifying, use finish ID --by NAME --text RESULT. Save decisions for Review. Use checkin for larger jobs. See \x60agent help\x60 for commands. Setup and operating guide: https://github.com/RealEmmettS/shaughv-tasks/blob/main/AGENT-QUICKSTART.md\n';
+      '\n## Task management system\n\nRun `node .tasks/setup.mjs` to update and open the board. Use \x60node .tasks/board-server.mjs agent brief\x60 (or \x60brief ID\x60) for shared tasks across worktrees. Track edits on a task. Write titles, descriptions, comments, results and local checkins/checkouts in plain English. Keep technical details in Evidence. Comment discoveries, setbacks and fixes. Use finish ID --by NAME --text RESULT with the problem, investigation, fix, changes and test evidence. For requested commits use handoff [ID], leave partial work open and include related tracked task notes and archive files. On another device, fast-forward the clean upstream branch before resuming. See \x60agent help\x60 for commands. Setup and operating guide: https://github.com/RealEmmettS/shaughv-tasks/blob/main/AGENT-QUICKSTART.md\n';
     for (const name of automatic || privateBoard ? [] : [
       fs.existsSync(path.join(checkout, 'AGENTS.override.md')) ? 'AGENTS.override.md' : 'AGENTS.md',
       'CLAUDE.md',
@@ -362,8 +373,7 @@ async function setup() {
       project: checkout,
       ...(automatic && { status: state.fresh ? 'installed' : upgrading ? 'updated' : 'repaired', skills }),
       board,
-      ...(linked && { sharedFrom: project }),
-      ...(separateRecords && { preservedSnapshot: localDir }),
+      ...location,
       title,
       version: sourceVersion,
       update,
