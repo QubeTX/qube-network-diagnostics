@@ -294,7 +294,7 @@ redirect condition. Markdown renders headings, lists, code, **bold**, _italic_, 
   the versioned app bundle, not gitignored, and reconciled on every start/update so custom
   project identity survives upgrades and direct `file://` opens.
 - **`.tasks/.board-version.json`** — tracked source-of-truth marker for the copied board
-  application bundle (`dashboard.html` + `dashboard.css` + `workspace.js` + `board-project.mjs` + `board-agent.mjs` + `board-records.js` + `board-server.mjs` + `board-hooks.mjs`). `/tasks-start` compares it on
+  application bundle (`dashboard.html` + `dashboard.css` + `workspace.js` + `board-archive.mjs` and `board-project.mjs` + `board-agent.mjs` + `board-records.js` + `board-server.mjs` + `board-hooks.mjs`). `/tasks-start` compares it on
   every relaunch and moves the whole bundle forward only when the loaded skill is newer;
   `config.json.pluginVersion` is reconciled after a successful copy. A newer target is never
   downgraded by an older plugin install.
@@ -475,7 +475,7 @@ activity can be expanded when needed.
 and results, check counts and agent reports. `POST /api/activity` stores the starting
 view, check-ins and matching host presence. `POST /api/notice` returns new overlaps for
 the caller. All three require the loopback host and expected board ID. The ignored
-`.board-local.json` stores up to 100 session summaries with eight updates each.
+The local session file stores up to 100 session summaries with eight updates each.
 The original comments and results stay on the tasks.
 
 Visible dashboards refresh on changes and every 30 seconds. Recent changes cover
@@ -485,3 +485,20 @@ with prompts disabled, at most once per two minutes for each branch and commit.
 It matches PR heads, workflow runs and the latest deployment to the checkout,
 keeps uncommitted files separate and flags cached failures to refresh as stale.
 No configuration, external agent or model polling is required.
+
+## Archive and local activity
+
+Each verified completion saves a separate Markdown file under `.tasks/archive/`. The snapshot
+contains the task, subtasks, comments, results and evidence. Setup and startup backfill earlier
+checked tasks with an import marker. `node .tasks/board-server.mjs archive-existing` repeats
+this safely. Opening a page reads the committed index and archive once. An open tab keeps its
+new completions. Fresh tabs hide committed completions, or saved ones on private boards.
+Checked rows remain available to dependencies and milestones. Reopening keeps past results.
+
+`GET /api/archive` lists titles, IDs and dates. Use `?hidden` for the initial view or `?file=NAME`
+for one record and its first commit when available. Agent evidence belongs in `## Evidence`.
+The UI omits it, including from Markdown editing. Anyone with file access can read it.
+
+Check-ins, checkouts, automatic presence and screen preferences use a board-specific
+`shaughv-tasks-<key>.json` in the primary checkout’s Git directory. Outside Git the ignored
+`.tasks/.board-local.json` holds this information. Session reports never create task comments.

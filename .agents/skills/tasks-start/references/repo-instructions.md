@@ -17,6 +17,10 @@ instructions. A minimal equivalent is:
 
 Use `node .tasks/board-server.mjs agent brief` (or `brief ID`) for shared tasks across
 worktrees. Track edits on a task. After verifying, use `finish ID --by NAME --text RESULT`.
-Use Review for decisions and check in for larger jobs. See `agent help` for commands.
+Use plain English for task details, comments, results and local check-ins and checkouts.
+Use `evidence` for technical specifics. Comment on findings, setbacks and fixes. Finish with
+the problem, investigation, solution, changes and checks. Use Review for decisions.
+Before a requested commit, use `handoff [ID]` and include related tracked tasks and archives.
+Keep unfinished work open with a next step. Leave local activity out. See `agent help`.
 https://github.com/RealEmmettS/shaughv-tasks/blob/main/AGENT-QUICKSTART.md
 ```

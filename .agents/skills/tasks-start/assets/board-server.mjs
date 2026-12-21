@@ -16,6 +16,7 @@
 // matter what cwd node is invoked from (e.g. a hook fired from the repo root).
 
 import './board-records.js';
+import { archivedOnOpen, archiveCompletion, importCompleted, listArchive, readArchive } from './board-archive.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import fs from 'node:fs';
@@ -360,6 +361,7 @@ function resolveMemoryPath(relPath) {
 // ---------------------------------------------------------------------------
 
 async function serve({ open = false, port: requested } = {}) {
+  importCompleted(TASKS_DIR);
   const port = await findFreePort(requested || DEFAULT_PORT);
   const sseClients = new Set();
   const lastSelfWrite = new Map(); // kind → {at, revision}; suppress only its watcher echo
@@ -517,10 +519,16 @@ async function serve({ open = false, port: requested } = {}) {
         }));
       }
 
-      if (['/api/project','/api/activity','/api/notice'].includes(pathname)) {
+      if (['/api/project','/api/activity','/api/notice','/api/archive'].includes(pathname)) {
         if (expectedBoardId !== identity.boardId || req.headers.host !== '127.0.0.1:' + port)
           return send(res,403,'text/plain','Verify the local board first.');
         const reply = value => send(res,200,'application/json',JSON.stringify(value));
+        if (pathname === '/api/archive') {
+          if (req.method !== 'GET') return send(res,405,'text/plain','Read only');
+          if (url.searchParams.has('hidden')) return reply(await archivedOnOpen(TASKS_DIR));
+          const file = url.searchParams.get('file');
+          return reply(file ? await readArchive(TASKS_DIR, file) : listArchive(TASKS_DIR));
+        }
         if (req.method==='GET' && pathname==='/api/project') {
           const [project,notes]=await Promise.all([activity.get(),highlights()]);
           return reply({...project,...notes});
@@ -673,6 +681,7 @@ async function serve({ open = false, port: requested } = {}) {
             // A completion write is coupled to the exact task-detail revision the dashboard
             // certified. The same per-task lock serializes browser detail writes with this
             // compare-and-board-write section: whichever request wins makes the other retry.
+            let verifiedDetail;
             if (completionId) {
               const detailTarget = path.join(TASK_DETAIL_DIR, completionId + '.md');
               const currentDetail = await readOptionalUtf8(detailTarget);
@@ -684,6 +693,7 @@ async function serve({ open = false, port: requested } = {}) {
                   actualRevision: currentRevision,
                 }), { 'X-Detail-Revision': currentRevision });
               }
+              verifiedDetail = currentDetail;
               const reason = completionBlocker(latest, completionId, currentDetail);
               if (reason) return send(res, 422, 'application/json', JSON.stringify({error:reason}));
             }
@@ -694,6 +704,7 @@ async function serve({ open = false, port: requested } = {}) {
             let detailTombstone = null;
             let detailCleanupWarning = '';
             if (deletionId) {
+              if (currentStates.get(deletionId) === 'checked') importCompleted(TASKS_DIR, deletionId);
               const detailTarget = path.join(TASK_DETAIL_DIR, deletionId + '.md');
               const tombstoneDir = TASK_DETAIL_TOMBSTONE_DIR;
               await fsp.mkdir(tombstoneDir, { recursive: true });
@@ -710,10 +721,14 @@ async function serve({ open = false, port: requested } = {}) {
             }
 
             const tmp = TASKS_MD + '.tmp';
+            let snapshot;
             try {
               await fsp.writeFile(tmp, body, 'utf8');
+              if (completionId) snapshot = archiveCompletion(TASKS_DIR, completionId, body, verifiedDetail);
               await fsp.rename(tmp, TASKS_MD);
             } catch (error) {
+              if (snapshot) await unlinkOptional(snapshot);
+              await unlinkOptional(tmp).catch(() => {});
               if (detailTombstone) {
                 try {
                   await fsp.rename(
@@ -1053,11 +1068,11 @@ async function sessionBoard() {
 function reminderFor(event, hookInput, url) {
   switch (event) {
     case 'SessionStart':
-      return { key: 'session', text: `[task board] ${url} · node .tasks/board-server.mjs agent brief [ID]. Track edits on a task. For longer work use checkin ID --by NAME --text UPDATE. Use finish ID --by NAME --text RESULT after verifying.` };
+      return { key: 'session', text: `[task board] ${url} · node .tasks/board-server.mjs agent brief [ID]. Plain English throughout. Put jargon in evidence. Local checkin/checkout, durable comment. Finish with the problem, investigation, solution, changes and checks. Before a requested commit, use handoff [ID] and include relevant tracked records, even for partial work.` };
     case 'PostToolUse': {
       const cmd = (hookInput?.tool_input?.command || '').toString();
       if (/\bgit\s+push\b/.test(cmd)) return { key: 'push', text: `[task board] Update the task if the push changed its outcome.` };
-      if (/\bgit\s+commit\b/.test(cmd)) return { key: 'commit', text: `[task board] Record verified results once. Close finished tasks.` };
+      if (/\bgit\s+commit\b/.test(cmd)) return { key: 'commit', text: `[task board] Check the commit includes related tracked task notes and archive files. Keep unfinished work open.` };
       return null;
     }
     case 'ExitPlanMode':
@@ -1204,7 +1219,7 @@ function pruneRetiredVendorDirs() {
 
 function writeFileAtomic(dest, buf) {
   fs.mkdirSync(path.dirname(dest), { recursive: true });
-  const tmp = dest + '.tmp-' + process.pid;
+  const tmp = dest + '.' + process.pid + '.tmp';
   fs.writeFileSync(tmp, buf);
   fs.renameSync(tmp, dest);
 }
@@ -1528,6 +1543,9 @@ const flagVal = (name) => { const i = argv.indexOf(name); return i >= 0 ? argv[i
 const portArg = argv.includes('--port') ? Number(flagVal('--port')) : undefined;
 
 switch (cmd) {
+  case 'archive-existing':
+    try { importCompleted(TASKS_DIR); } catch (error) { console.error(error.message); process.exitCode = 1; }
+    break;
   case 'agent': {
     try {
       const { agent } = await import('./board-agent.mjs');

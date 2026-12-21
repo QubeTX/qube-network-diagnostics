@@ -53,6 +53,7 @@ export function inspectBoard(dir, runtime, assets, version, primary) {
     '.gitattributes',
     'secure',
     'tasks',
+    'archive',
     'milestones',
     'memory',
     'memory/context',

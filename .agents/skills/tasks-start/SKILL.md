@@ -10,6 +10,10 @@ description: >
 
 # Start or resume a task board
 
+Write task titles, descriptions, comments, results, check-ins and checkouts in plain English.
+Explain what someone noticed, what changed and how you know. Put useful technical details
+in `agent evidence ID --by NAME --text DETAILS`, hidden from board views. Never include secrets.
+
 Give the user a working board and a clear place to resume. Codex is the primary local
 workflow. The same task files can support ChatGPT when its available tools can access
 them; ordinary uploaded files are snapshots, not a live board connection.
@@ -82,7 +86,11 @@ installs or missing Node consult [setup recovery](references/setup.md).
 Use the [agent interface](references/agents.md) to claim work, change columns, post comments
 and results, and edit Markdown against its current revision. Track a quick change on one
 task. Once verified, use `finish ID --by NAME --text RESULT`. Use Review for decisions.
-For larger or parallel work, `checkin` saves a task comment. Follow up only on useful changes.
+Keep check-ins and checkouts local. Comment on discoveries, setbacks, fixes and the next step.
+Results cover the problem, investigation, solution, actual changes and evidence for closing.
+For requested commits include related tracked records from `agent handoff [ID]`, even for partial work.
+When continuing pushed work elsewhere, fast-forward the clean upstream branch before edits and read
+`agent brief [ID]`. Find previous completions with `agent archive [ID]`. [Git handoff](references/agents.md#git-handoff)
 Host events supply presence when available. Skip scheduled check-ins.
 
 Git status is automatic. The server uses existing GitHub CLI access for a matching origin.

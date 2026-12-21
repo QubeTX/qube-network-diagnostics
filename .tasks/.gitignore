@@ -36,3 +36,5 @@ package-lock.json
 !/vendor/brand/crests/Shaughnessy-Crest-Footer.svg
 !/vendor/js/shaughv-cursor.js
 !/vendor/js/shaughv-dropdown.js
+!/archive/
+!/archive/*.md

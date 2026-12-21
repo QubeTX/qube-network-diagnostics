@@ -62,7 +62,7 @@ Create the `.tasks/` folder if needed, then populate or repair it:
     is not gitignored, and therefore survives dashboard upgrades and works when
     `dashboard.html` is opened directly with `file://`.
 - **Board application bundle (upgrade-only)** — the bundle is
-  `setup.mjs`, `updates.mjs`, `project-hooks.mjs`, `dashboard.html`, `dashboard.css`, `workspace.js`, `board-project.mjs`, `board-server.mjs`, `board-hooks.mjs`, `board-agent.mjs`, `board-records.js`, and
+  `setup.mjs`, `updates.mjs`, `project-hooks.mjs`, `dashboard.html`, `dashboard.css`, `workspace.js`, `board-archive.mjs` and `board-project.mjs`, `board-server.mjs`, `board-hooks.mjs`, `board-agent.mjs`, `board-records.js`, and
   `board-version.json` from `<assets-dir>`; copy them into `.tasks/`, renaming only
   `board-version.json` to `.board-version.json`. The `.mjs` is the
   zero-dependency Node server that serves the dashboard on localhost and live-syncs the
@@ -168,4 +168,4 @@ checkout and `board` the primary task folder. Hooks and the command bundle live 
 caller. Records and the verified server stay in the primary checkout. A conflicting
 `preservedSnapshot` is left intact for manual reconciliation. Stop older independent
 servers before upgrading linked worktrees. Separate clones and nested boards keep
-separate roots. Project options and presence are in the ignored `.board-local.json`.
+separate roots. Project options and presence use local Git storage or the ignored `.board-local.json` outside Git.

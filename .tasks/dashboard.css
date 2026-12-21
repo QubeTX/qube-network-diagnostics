@@ -624,3 +624,65 @@ button.primary,.task-tools input,.tm-note-input,.view-toggle button { border-rad
 @container (max-width: 430px) {
   #milestoneToggle span { display: none; }
 }
+
+dialog#archiveDialog { width: min(700px, calc(100vw - 24px)); border-radius: 10px; overflow: hidden; }
+.archive-bar, #archiveList button { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.archive-bar { margin-bottom: 14px; }
+.archive-bar h2 { margin: 0; overflow-wrap: anywhere; }
+#archiveBack, #archiveOriginal { flex: none; color: var(--accent); }
+#archiveSearch { color: var(--text-primary); border-radius: 6px; margin-bottom: 10px; }
+#archiveList, #archiveRecord { max-height: 56dvh; overflow: auto; overscroll-behavior: contain; overflow-wrap: anywhere; }
+#archiveList { color: var(--text-muted); font-size: 14px; }
+#archiveList button { text-align: left; width: 100%; padding: 13px 4px; border-bottom: 1px solid var(--border); color: var(--text-primary); line-height: 1.45; }
+#archiveList button:hover, #archiveList button:focus-visible { color: var(--accent); background: var(--bg-primary); }
+#archiveList button span:last-child { flex: none; color: var(--text-muted); font: 12px var(--font-mono); }
+#archiveRecord h3 { margin: 18px 0 8px; font-size: 16px; }
+#archiveRecord p { margin: 6px 0; }
+#archiveOriginal { margin-top: 14px; }
+@media (max-width: 580px) {
+  dialog#archiveDialog { padding: 16px; }
+  #archiveList button { align-items: flex-start; flex-direction: column; gap: 4px; }
+  .archive-bar h2 { font-size: 15px; }
+}
+
+/* Let the work determine the layout. Keep empty lanes available for drops. */
+.column { max-width: none; }
+.column:has(.task-card) { flex-grow: 2.4; }
+.cards { flex: 0 1 auto; min-height: 0; padding-bottom: 0; }
+.cards:empty { padding-top: 0; }
+.column:has(.drag-over) .cards { min-height: 52px; }
+.column .add-card { padding: 4px 0; flex: none; }
+.column .add-card button { min-height: 34px; font-size: 12px; }
+.card-update { display: none; }
+.few-tasks .card-update { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; font-size: 13px; color: var(--text-secondary); margin: 9px 0 0 26px; line-height: 1.5; }
+.few-tasks .task-card { padding-block: 16px; }
+#emptyTasks { display: none; }
+.board-clear .task-tools > :is(.task-search,.shaughv-dropdown,select,#newTaskBtn) { display: none; }
+.board-clear .board, .board-clear .list-view { flex: 0 1 auto; }
+.board-clear .board { min-height: 88px; }
+.board-clear .column { height: auto; }
+.board-clear .column .add-card, .column[data-state="completed"] .add-card { display: none; }
+.board-clear #taskComposer { order: 5; margin-block: auto; }
+#memoryPanel .memory-content-area:has(.quiet-state) { display: flex; flex-direction: column; }
+#memoryPanel .memory-content-area .quiet-state { margin-block: auto; }
+.board-clear:not(:has(#taskComposer:not([hidden]))) #emptyTasks { display: grid; order: 5; margin-block: auto; }
+.quiet-state { display: grid; place-content: center; justify-items: center; gap: 20px; text-align: center; padding: clamp(22px,6vh,64px) 0; }
+.quiet-state h2 { font: 500 clamp(22px,2.3vw,33px)/1.18 var(--font-display); letter-spacing: -.04em; }
+.quiet-state > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.summary-panel.quiet .summary-grid { margin-block: auto; max-width: 1000px; align-items: center; }
+.summary-panel.quiet .summary-grid.solo { justify-content: center; }
+.summary-panel.quiet .summary-stack:only-child { justify-self: stretch; }
+.summary-panel.quiet .summary-stack:has(.quiet-state) { border-right: 1px solid var(--border); }
+.summary-panel.quiet .summary-stack:only-child { border: none; }
+#archiveRecord .archive-date { color: var(--text-muted); font: 13px/1.5 var(--font-body); margin-bottom: 14px; }
+#archiveTitle { text-align: center; font-size: 19px; max-height: 14dvh; overflow: auto; }
+#memoryPanel .stats:not(:has(.stat)) { display: none; }
+#memoryPanel .memory-tabs { margin-bottom: 14px; padding-bottom: 10px; }
+#memoryMainContent { width: 100%; max-width: 1440px; margin-inline: auto; }
+#memoryPanel .file-card-content.markdown-content { font: 14px/1.55 var(--font-body); white-space: normal; }
+#memoryPanel .file-card-content pre { white-space: pre-wrap; }
+@container (max-width: 760px) {
+  .summary-panel.quiet .summary-stack:has(.quiet-state) { border: none; }
+  .board-clear .list-section { margin-bottom: 0; }
+  .board-clear:has(#listView:not([style*="none"])) #emptyTasks { padding-block: 16px; }
+}

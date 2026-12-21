@@ -20,17 +20,41 @@
     return result;
   }
 
+  // Keep technical notes available to agents, including when a human edits the record.
+  const agentOnly = name => /^(?:(?:(?:agent|technical) )?(?:evidence|metadata)|technical details|details for agents)$/i.test(name.trim());
+  function splitRecord(markdown) {
+    let visible = '', hidden = '', offset = 0;
+    for (const part of sections(markdown)) {
+      if (!agentOnly(part.name)) continue;
+      visible += markdown.slice(offset, part.start);
+      hidden += markdown.slice(part.start, part.end);
+      offset = part.end;
+    }
+    return { visible: visible + markdown.slice(offset), hidden };
+  }
+
+  function editVisible(markdown, draft) {
+    const { visible, hidden } = splitRecord(markdown);
+    if (splitRecord(draft).hidden) throw Error('Choose a different heading. That heading is reserved for agent notes.');
+    if (!hidden) return draft;
+    if (visible.replace(/\r\n/g, '\n') === draft) return markdown;
+    const combined = draft.trimEnd() + (draft.trim() ? '\n\n' : '') + hidden;
+    if (splitRecord(combined).hidden !== hidden) throw Error('Close the open code block before saving.');
+    return combined;
+  }
+
   function append(markdown, kind, message, author) {
-    const heading = { comment: 'Comments', result: 'Results', criterion: 'Verification' }[kind];
+    const heading = { comment: 'Comments', result: 'Results', evidence: 'Evidence', criterion: 'Verification' }[kind];
     if (!heading || !message.trim()) throw Error('Enter a message.');
-    const line = message.trim().replace(/\s+/g, ' ');
+    const nl = markdown.includes('\r\n') ? '\r\n' : '\n';
+    const line = kind === 'criterion' ? message.trim().replace(/\s+/g, ' ')
+      : message.trim().split(/\r?\n|\r/).map((s, i) => (i && s.trim() ? '  ' : '') + s.trimEnd()).join(nl);
     const by = String(author || '')
       .trim()
       .replace(/\s+/g, ' ');
     if (kind !== 'criterion' && !by) throw Error('Supply the human or agent name.');
     const entry =
       kind === 'criterion' ? '- [ ] ' + line : '- ' + new Date().toISOString() + ' — ' + by + ' — ' + line;
-    const nl = markdown.includes('\r\n') ? '\r\n' : '\n';
     const block = sections(markdown).find((s) => s.name.toLowerCase() === heading.toLowerCase());
     const end = block?.end ?? markdown.length;
     const prefix = markdown.slice(0, end).replace(/(?:\r?\n)+$/, '');
@@ -49,7 +73,7 @@
         .flatMap((s) => markdown.slice(s.start, s.end).trim().split(/\r?\n/).slice(1).filter(Boolean));
     const updates = ['comments', 'results']
       .flatMap((kind) =>
-        lines(kind).flatMap((line) => {
+        lines(kind).join('\n').replace(/\n[ \t]+/g, ' ').split('\n').flatMap((line) => {
           const match = line.match(/^- (\S+) — (.+?) — (.+)$/);
           const at = match && Date.parse(match[1]);
           return at ? [{ at, by: match[2].slice(0, 80), text: match[3].slice(0, 300), kind }] : [];
@@ -85,5 +109,5 @@
       summary: [...new Set(summary)].join('\n'),
     };
   }
-  globalThis.ShaughvTaskRecords = Object.freeze({ sections, append, compact });
+  globalThis.ShaughvTaskRecords = Object.freeze({ sections, append, compact, agentOnly, splitRecord, editVisible });
 })();

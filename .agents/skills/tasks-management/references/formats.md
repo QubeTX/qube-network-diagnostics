@@ -111,11 +111,9 @@ Archive of child tasks cleared from the board (see below):
 - 2026-07-02 10:05 — tagged #a3f, #b2c under this milestone
 ```
 
-- **Clearing Completed tasks must not erase milestone progress.** Before removing a
-  milestone-tagged task from **Completed** (the "keep Completed ~1 week, then clear" routine),
-  append its line to the milestone's `## Completed` section first. Archived children keep
-  counting toward progress — that's why tidying the board never moves a milestone
-  backward.
+- **Preserve completed tasks.** Checked rows and details stay in place. Committed
+  completions move out of view on the next page. Each completion has its own snapshot
+  in `.tasks/archive/`. Keep older milestone `## Completed` sections for historical counts.
 - **When you delete a milestone**, remove the `(ms #id)` tag from any tasks that carried
   it and delete `.tasks/milestones/<id>.md`. (The board's delete does both for you.)
 

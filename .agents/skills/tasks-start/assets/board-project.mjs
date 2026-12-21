@@ -251,10 +251,21 @@ export function sessionKey(dir, session) {
 }
 
 export function localActivity(board, broadcast, save) {
-  const file = path.join(board, '.board-local.json');
+  const legacy = path.join(board, '.board-local.json');
+  let file = legacy;
+  let source = legacy;
+  // Keep new presence data outside the worktree, even during a broad git add.
+  try {
+    const git = (...args) => execFileSync('git', args, { ...options(board), stdio: ['ignore', 'pipe', 'pipe'] });
+    const dir = git('rev-parse', '--absolute-git-dir').trim();
+    file = path.join(dir, 'shaughv-tasks-' + projectKey(real(board)) + '.json');
+    source = file;
+    if (!fs.existsSync(file) && fs.lstatSync(legacy, { throwIfNoEntry: false })?.isFile() &&
+        !git('ls-files', '--', '.board-local.json').trim()) source = legacy;
+  } catch { /* Non-Git boards use their ignored local file. */ }
   let state = { sessions: {}, delivered: {} };
   try {
-    const stored = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const stored = JSON.parse(fs.readFileSync(source, 'utf8'));
     if (stored.sessions && stored.delivered) state = stored;
   } catch {
     /* local cache is optional */
@@ -285,8 +296,13 @@ export function localActivity(board, broadcast, save) {
         }
         for (const session of Object.values(state.sessions))
           if (session.task === task && !session.ended) session.ended = now;
-      } else if (prev && prev.task === task) prev.ended = now;
-      else return { ended: false };
+      } else if (prev && !prev.ended && prev.task === task) {
+        prev.ended = now;
+        if (input.text) {
+          prev.at = now;
+          prev.history = [{ at: now, entry: clean(input.text, 360) }, ...prev.history].slice(0, 8);
+        }
+      } else return { ended: false };
     } else if (
       action === 'checkin' ||
       (prev && !prev.ended && prev.task === task && ['comment', 'result'].includes(action))

@@ -87,6 +87,8 @@ async function onSessionStart() {
   for (const name of [
     'board-server.mjs',
     'board-project.mjs',
+    'board-archive.mjs',
+    'board-agent.mjs',
     'board-records.js',
     'dashboard.html',
     'workspace.js',
@@ -176,8 +178,10 @@ function configure(host, remove) {
       launcher +
       '"\x60 once at session start if .tasks exists, otherwise before edits or multi-step work. Respect opt-outs. ' +
       'For SHAUGHV Tasks use \x60node .tasks/board-server.mjs agent\x60 to reuse or create one task, ' +
-      'checkin for significant changes, finish verified work. Use brief sparingly and home [overview|tasks|agents] for default view requests. ' +
-      'Keep setup changes out of commits unless requested.',
+      'write descriptions, comments, results and local checkins/checkouts in plain English. Put code and logs in evidence. ' +
+      'Comment discoveries, setbacks and resolutions. Finish verified work with the problem, how you investigated, why and what changed and what passed. ' +
+      'Use home [overview|tasks|agents] for defaults. When resuming tracked work from another device, fast-forward the clean upstream branch first, then brief [ID]. ' +
+      'For requested commits, use handoff [ID], leave unfinished tasks open with next steps and include related tracked board records, notes and archive files. Keep setup and local state out. Push only when authorized.',
     end,
     '',
   ].join('\n');
@@ -204,7 +208,9 @@ async function prepare(values) {
     { encoding: 'utf8', windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
   );
   const result = JSON.parse(output);
-  const message = { status: result.status, version: result.version };
+  const message = { status: result.status, version: result.version, records: result.records };
+  if (result.sharedFrom) message.sharedFrom = result.sharedFrom;
+  if (result.preservedSnapshot) message.preservedSnapshot = result.preservedSnapshot;
   if (!values['no-open']) message.url = launch(path.join(result.project, '.tasks'));
   if (result.project !== fs.realpathSync(values.project || '.')) message.project = result.project;
   if (update.reason) message.updateUnavailable = update.reason;

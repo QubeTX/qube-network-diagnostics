@@ -1,5 +1,21 @@
 # Task notes, evidence, and completion contracts
 
+Give the human the whole story in plain English. Write descriptions, comments, results,
+check-ins and checkouts for someone who may never read the code. Mention a setback and
+how you got past it. A result should cover the problem, what you checked, the fix you
+chose, what you changed and how you confirmed it. A sentence or two can do all five.
+
+> Uploads started over if the connection dropped. I unplugged the network during a large
+> upload and found the app lost its place. I made it save progress after each part. The
+> same file now resumes where it stopped and arrives intact.
+
+Put optional file paths, variable names, commands and test output under `## Evidence`
+with `node .tasks/board-server.mjs agent evidence ID --by NAME --text DETAILS` before
+finishing. It travels with the task and is omitted from the board, editor and archive view.
+Keep the finding and its impact in the visible note. Never store secrets in either place.
+
+Treat the technical guidance below as agent notes. Summarize decisions and proof in everyday language on the board.
+
 Read before creating a non-trivial task record or changing its acceptance, verification,
 evidence, or attempt history. Routine status questions do not need this entire reference.
 
