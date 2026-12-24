@@ -35,12 +35,13 @@ Run from the repo root (the `.tasks/` folder is a child of it):
 |---|---|
 | `node .tasks/board-server.mjs serve [--open] [--port N]` | Start the server in the foreground. `--open` opens the browser once it's listening. |
 | `node .tasks/board-server.mjs ensure [--open]` | Start the server **detached** (survives the calling process) only if it isn't already running. Used by the relaunch path and by hooks. |
+| `node .tasks/board-server.mjs session` | Start or reuse the server, honoring the project’s local auto-open preference. Use once when work begins if no hook or user launcher handles it. |
 | `node .tasks/board-server.mjs hook <EVENT>` | Ensure the server is up, then print the right board-maintenance nudge for `<EVENT>`. Reads the hook's JSON payload from stdin. |
 | `node .tasks/board-server.mjs stop` | Stop a running server and clear its state files. |
 | `node .tasks/board-server.mjs status` | Print `{port,pid,...}` if running, else `{"running":false}`. |
 | `node .tasks/board-server.mjs install [--tier T] [--offline] [--no-global] [--json] [--node-bootstrap M:id]` | **Internal, NOT user-invocable.** Provision the tiered display assets into `.tasks/vendor/` and write `.install-manifest.json`. Run by `/tasks-start` after copying assets, before `serve`. See [Tiered dependencies](#tiered-dependencies). |
 
-To launch + open the board (what `/tasks-start` does): `node .tasks/board-server.mjs ensure --open`.
+For an explicit request to open the board now, run `node .tasks/board-server.mjs ensure --open`. This skips release checks and leaves startup preferences alone.
 
 ## How it serves and live-syncs
 
@@ -125,7 +126,9 @@ To launch + open the board (what `/tasks-start` does): `node .tasks/board-server
 - In live mode, the source line is derived from `/api/ping.tasksPath` and carries the full
   canonical path + localhost origin in its tooltip. In `file://` mode the browser exposes only
   the selected handle's name, so the UI says **Selected file** instead of implying a full path.
-- SessionStart uses `node .tasks/board-server.mjs session` to open the verified board.
+- Project SessionStart and the user launcher’s first-work check share the `node .tasks/board-server.mjs session` behavior.
+  They request a tab only when the verified board reports `autoOpen: true`. A missing setting means off.
+  Use `agent auto-open [on|off]` to inspect or change this device’s setting for one board. The server stores it alongside the local starting view, outside tracked task records.
   A connected dashboard or a recent concurrent open request prevents a duplicate tab.
   Set `SHAUGHV_TASKS_NO_OPEN=1` for a headless host. Explicit `ensure --open` still opens the board.
 
@@ -140,7 +143,7 @@ nested shell directory and paths with spaces work. It does not write settings it
 The server handles SessionStart, PostToolUse, SubagentStart, and SubagentStop. PostToolUse
 ignores commands other than git commit/push. Claude also recognizes ExitPlanMode; the
 Codex bridge explicitly excludes that approval interpretation. Per-type cooldowns remain
-30 seconds; SessionStart always supplies context. Only top-level session starts request a browser tab.
+30 seconds; SessionStart always supplies context. Subagents and compaction never request a tab.
 
 ## TASKS.md format contract (server ↔ dashboard must agree)
 

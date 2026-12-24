@@ -321,8 +321,10 @@ async function setup() {
       });
     }
     write(at('config.json'), JSON.stringify(config, null, 2) + '\n');
+    const startup = 'Keep tasks and check-ins in the background. Without a project hook or account launcher, run `node .tasks/board-server.mjs session` once when work starts. Only on request, open once with `node .tasks/board-server.mjs ensure --open` or change this repo’s default with `node .tasks/board-server.mjs agent auto-open on|off` (default off). Use `node .tasks/setup.mjs` for updates.';
+    const oldStartup = /^Run `node \.tasks\/setup\.mjs` to update and open the board\./m;
     const instruction =
-      '\n## Task management system\n\nRun `node .tasks/setup.mjs` to update and open the board. Use \x60node .tasks/board-server.mjs agent brief\x60 (or \x60brief ID\x60) for shared tasks across worktrees. Track edits on a task. Write titles, descriptions, comments, results and local checkins/checkouts in plain English. Keep technical details in Evidence. Comment discoveries, setbacks and fixes. Use finish ID --by NAME --text RESULT with the problem, investigation, fix, changes and test evidence. For requested commits use handoff [ID], leave partial work open and include related tracked task notes and archive files. On another device, fast-forward the clean upstream branch before resuming. See \x60agent help\x60 for commands. Setup and operating guide: https://github.com/RealEmmettS/shaughv-tasks/blob/main/AGENT-QUICKSTART.md\n';
+      '\n## Task management system\n\n' + startup + ' Use \x60node .tasks/board-server.mjs agent brief\x60 (or \x60brief ID\x60) for shared tasks across worktrees. Track edits on a task. Write titles, descriptions, comments, results and local checkins/checkouts in plain English. Keep technical details in Evidence. Comment discoveries, setbacks and fixes. Use finish ID --by NAME --text RESULT with the problem, investigation, fix, changes and test evidence. For requested commits use handoff [ID], leave partial work open and include related tracked task notes and archive files. On another device, fast-forward the clean upstream branch before resuming. See \x60agent help\x60 for commands. Setup and operating guide: https://github.com/RealEmmettS/shaughv-tasks/blob/main/AGENT-QUICKSTART.md\n';
     for (const name of automatic || privateBoard ? [] : [
       fs.existsSync(path.join(checkout, 'AGENTS.override.md')) ? 'AGENTS.override.md' : 'AGENTS.md',
       'CLAUDE.md',
@@ -331,7 +333,9 @@ async function setup() {
       const previous = optional(file);
       if (!/^## Task management system\s*$/im.test(previous))
         fs.appendFileSync(file, (previous ? '\n' : '') + instruction.trimStart());
-      else if (
+      else if (oldStartup.test(previous)) {
+        write(file, previous.replace(oldStartup, startup));
+      } else if (
         previous.includes(
           'Work from .tasks/TASKS.md, .tasks/MILESTONES.md and .tasks/CLAUDE.md. Read the active task',
         )
@@ -346,14 +350,14 @@ async function setup() {
       } else if (previous.includes('Use `node .tasks/board-server.mjs agent brief` (or `brief ID`) for shared tasks across worktrees.') &&
                  !previous.includes('node .tasks/setup.mjs')) {
         write(file, previous.replace(/^Use `node \.tasks\/board-server\.mjs agent brief`/m,
-          'Run `node .tasks/setup.mjs` to update and open the board. $&'));
+          startup + ' $&'));
       } else if (!previous.includes('shaughv-tasks/blob/main/AGENT-QUICKSTART.md')) {
         const heading = /^(## Task management system[^\S\r\n]*\r?$)/im;
         write(
           file,
           previous.replace(
             heading,
-            '$1\n\nRun `node .tasks/setup.mjs` to update and open the board. [Agent guide](https://github.com/RealEmmettS/shaughv-tasks/blob/main/AGENT-QUICKSTART.md)',
+            '$1\n\n' + startup + ' [Agent guide](https://github.com/RealEmmettS/shaughv-tasks/blob/main/AGENT-QUICKSTART.md)',
           ),
         );
       }

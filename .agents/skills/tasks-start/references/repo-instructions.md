@@ -15,6 +15,8 @@ instructions. A minimal equivalent is:
 ```markdown
 ## Task management system
 
+Keep tracking in the background. Only on request, run `node .tasks/board-server.mjs ensure --open`
+to open once or `node .tasks/board-server.mjs agent auto-open on|off` to change startup (default off).
 Use `node .tasks/board-server.mjs agent brief` (or `brief ID`) for shared tasks across
 worktrees. Track edits on a task. After verifying, use `finish ID --by NAME --text RESULT`.
 Use plain English for task details, comments, results and local check-ins and checkouts.

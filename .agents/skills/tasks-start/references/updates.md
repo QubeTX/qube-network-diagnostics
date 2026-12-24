@@ -4,7 +4,11 @@ Use the open project only. Resolve its root in the current checkout. Keep the us
 tracking choice, hooks, task records, memory and credentials intact. Never stage, commit,
 push or change branches as part of starting or updating Tasks.
 
-## Open or update
+## Open an existing board
+
+Only when the operator asks to see the board, run `node .tasks/board-server.mjs ensure --open` and return the URL. This command opens it once without a release check. Use `agent auto-open on` or `agent auto-open off` only when asked to change the local preference for future work.
+
+## Set up or update
 
 1. Run `node "<loaded-skill-dir>/assets/setup.mjs" --project "<project>"`. If the skill
    is missing and the project already has the launcher, run `node .tasks/setup.mjs` in
@@ -17,12 +21,12 @@ push or change branches as part of starting or updating Tasks.
    resolve subsequent skill files and references there. Read the updated
    `tasks-start/SKILL.md` from that directory once when newly installed. Continue at
    the work step and skip a second setup.
-3. Open the verified `url` on a normal start. Give the user their link and any action
+3. Open the verified `url` only on request. Give the user their link and any action
    they need to take. Run `node .tasks/board-server.mjs agent brief` to resume. Load
    only the relevant record. Keep a routine update to one line.
 
 The helper checks the public [latest stable release](https://github.com/RealEmmettS/shaughv-tasks/releases/latest)
-once per explicit start. It sends no project details or credentials. The CDN supplies
+once per setup or upgrade. It sends no project details or credentials. The CDN supplies
 display assets. GitHub supplies all seven skills. Hook events, board viewing and routine
 task commands skip release checks. The optional GitHub health view uses existing local
 `gh` access independently. Leave it unavailable if the user has no login.
@@ -34,13 +38,13 @@ task commands skip release checks. The optional GitHub health view uses existing
 - **current** — Continue with the newest available local version. Never downgrade.
 - **offline** — The user chose to skip the check. Use the local copy.
 - **unavailable** — The release check or download failed. Continue with the working
-  copy, report the short reason and retry on the next explicit start. Never execute an
+  copy, report the short reason and retry on the next setup or upgrade. Never execute an
   unverified download or silently claim the installation is current. Linux ZIP extraction
   uses `unzip`. macOS and Windows use the system `tar`.
 
 ## User-wide tracking
 
-When the user chooses all projects, install the plugin or all seven skills for that account. From the installed tasks-start directory run `node assets/user.mjs codex` or `node assets/user.mjs claude` for the requested host. Verify `enabled`, `version`, `instructions` and `launcher`. The helper writes a single managed block into the active user instructions and saves a local copy of the tools. It honors CODEX_HOME and CLAUDE_CONFIG_DIR. A user SessionStart hook opens existing, matching boards without scanning or installing. Review the new hook in Codex with `/hooks` if prompted. A first-work check also opens the prepared board if needed. Use `--no-open` for maintenance. A marketplace download alone does not edit user instructions. For other agents with user instructions, use the same before-work policy with the installed setup helper in each trusted project.
+When the user chooses all projects, install the plugin or all seven skills for that account. From the installed tasks-start directory run `node assets/user.mjs codex` or `node assets/user.mjs claude` for the requested host. Verify `enabled`, `version`, `instructions` and `launcher`. The helper writes a single managed block into the active user instructions and saves a local copy of the tools. It honors CODEX_HOME and CLAUDE_CONFIG_DIR. Re-running this helper after a host refresh removes the previous account SessionStart opener. It preserves unrelated hooks and project reminders. The first-work check honors the project’s local automatic opening preference, off by default. Use `--no-open` for maintenance and subagents. A marketplace download alone does not edit user instructions. For other agents with user instructions, use the same before-work policy with the installed setup helper in each trusted project.
 
 In a fresh session, before edits or work needing task tracking, run `node "<launcher>"` from the project root once. A specific folder can be given with `--project PATH`. Skip read-only requests and honor opt-outs. Never run this across a directory of unrelated repositories. The launcher checks GitHub once, caches verified releases for the account, and uses the installed copy when offline. Use `--offline` to skip the check.
 
@@ -48,9 +52,9 @@ In a fresh session, before edits or work needing task tracking, run `node "<laun
 - **installed**, **updated** or **repaired** means continue with the prepared project. New automatic boards stay private under `.tasks/`. Existing boards retain their settings. Linked worktrees use the primary board. Project skill files replaced by the launcher are backed up under `.tasks/secure/upgrades/`. Leave unrelated files and host caches alone.
 - If the result includes `project`, run task commands there. If an update is unavailable, mention that once. Surface setup errors concisely. Never overwrite a newer board, change tracking or retry in a loop.
 
-Use `node .tasks/board-server.mjs agent brief` only when needed to find existing work. Reuse a matching task, or create one. Report meaningful changes and finish verified work. Do not open a second tab, poll for updates or install per-project hooks during automatic setup. Use the explicit start flow to open the board.
+Use `node .tasks/board-server.mjs agent brief` only when needed to find existing work. Reuse a matching task, or create one. Report meaningful changes and finish verified work. Leave the browser alone, skip polling and avoid installing project hooks during automatic setup.
 
-To remove the user SessionStart hook and standing instruction, rerun the matching `user.mjs` command with `--remove` before uninstalling the plugin. Project boards stay intact.
+To remove the standing instruction and any legacy account opener, rerun the matching `user.mjs` command with `--remove` before uninstalling the plugin. Project boards stay intact.
 
 ## Older installs and host refresh
 

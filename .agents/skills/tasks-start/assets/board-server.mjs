@@ -22,7 +22,7 @@ import https from 'node:https';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import net from 'node:net';
+import { once } from 'node:events';
 import os from 'node:os';
 import crypto from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -245,22 +245,6 @@ function pidAlive(pid) {
   try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
 }
 
-function portFree(port) {
-  return new Promise((resolve) => {
-    const srv = net.createServer();
-    srv.once('error', () => resolve(false));
-    srv.once('listening', () => srv.close(() => resolve(true)));
-    srv.listen(port, '127.0.0.1');
-  });
-}
-
-async function findFreePort(start) {
-  for (let p = start; p < start + 50; p++) {
-    if (await portFree(p)) return p;
-  }
-  return start; // give up gracefully; bind will surface the error
-}
-
 // The board's identity: which .tasks/ folder this server serves. Ports are shared machine-wide —
 // after a restart, another repo's board may hold the port our state file remembers — so liveness
 // alone is NEVER identity (see the tasks-boards skill). Realpath + case normalization keeps the
@@ -362,7 +346,7 @@ function resolveMemoryPath(relPath) {
 
 async function serve({ open = false, port: requested } = {}) {
   importCompleted(TASKS_DIR);
-  const port = await findFreePort(requested || DEFAULT_PORT);
+  let port = requested || DEFAULT_PORT;
   const sseClients = new Set();
   const lastSelfWrite = new Map(); // kind → {at, revision}; suppress only its watcher echo
   const watcherDebounce = new Map();
@@ -543,7 +527,7 @@ async function serve({ open = false, port: requested } = {}) {
         // Identity, not just liveness: multiple boards can share one machine, and a port can be
         // inherited by another repo's board. Clients must match `root` before trusting this server.
         return send(res, 200, 'application/json', JSON.stringify({
-          ok: PING_TOKEN, ...identity, pid: process.pid, port, home: activity.home, viewers: sseClients.size,
+          ok: PING_TOKEN, ...identity, pid: process.pid, port, home: activity.home, autoOpen: activity.autoOpen, viewers: sseClients.size,
         }));
       }
 
@@ -929,10 +913,17 @@ async function serve({ open = false, port: requested } = {}) {
     }
   });
 
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, '127.0.0.1', resolve);
-  });
+  // Bind the real server directly. Another project can take a port between a probe and listen.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      server.listen(port, '127.0.0.1');
+      await once(server, 'listening');
+      break;
+    } catch (error) {
+      if (!['EADDRINUSE', 'EACCES'].includes(error.code) || attempt >= 49 || port >= 65535) throw error;
+      port++;
+    }
+  }
 
   writeJsonSafe(STATE_FILE, { port, pid: process.pid, startedAt: new Date().toISOString(), root: boardRoot() });
 
@@ -998,33 +989,58 @@ async function serve({ open = false, port: requested } = {}) {
 // ---------------------------------------------------------------------------
 
 async function ensure({ open = false } = {}) {
-  const running = await probeRunning();
-  if (running) {
-    const url = `http://127.0.0.1:${running.port}/`;
-    if (open) openInBrowser(url);
-    return url;
+  const running = await probeRunning() || await startDetached();
+  const url = `http://127.0.0.1:${running.port}/`;
+  if (open) openInBrowser(url);
+  return url;
+}
+
+// Only one agent should spawn a server for the shared board during a cold start.
+// The browser cooldown is separate so a background command never consumes an open request.
+async function startDetached() {
+  const dir = path.join(TASKS_DIR, SECURE_DIR_NAME);
+  fs.mkdirSync(dir, { recursive: true });
+  const lock = path.join(dir, '.starting');
+  let owner = false;
+  try {
+    for (let i = 0; i < 40; i++) {
+      if (!owner) {
+        try {
+          const prior = fs.statSync(lock, { throwIfNoEntry: false });
+          if (prior && Date.now() - prior.mtimeMs > 12000) fs.rmSync(lock, { force: true });
+          fs.writeFileSync(lock, '', { flag: 'wx', mode: 0o600 });
+          owner = true;
+        } catch (error) {
+          if (error.code !== 'EEXIST') throw error;
+        }
+        const running = await probeRunning();
+        if (running) return running;
+        if (owner) spawnServer();
+      }
+      await new Promise(resolve => setTimeout(resolve, 100));
+      const running = await probeRunning();
+      if (running) return running;
+    }
+    throw new Error('Board startup did not pass the identity check. Inspect ' + LOG_FILE);
+  } finally {
+    if (owner) fs.rmSync(lock, { force: true });
   }
-  const port = await findFreePort(DEFAULT_PORT);
+}
+
+function spawnServer() {
   let out = 'ignore', err = 'ignore';
   try { const fd = fs.openSync(LOG_FILE, 'a'); out = fd; err = fd; } catch { /* */ }
-  const child = spawn(process.execPath, [path.join(TASKS_DIR,'board-server.mjs'), 'serve', '--port', String(port)], {
+  const child = spawn(process.execPath, [path.join(TASKS_DIR,'board-server.mjs'), 'serve'], {
     detached: true,
     windowsHide: true,
     stdio: ['ignore', out, err],
     cwd: path.dirname(TASKS_DIR),
   });
   child.unref();
-  // Wait briefly for it to come up so callers learn the real port and can open it.
-  for (let i = 0; i < 30; i++) {
-    const r = await probeRunning();
-    if (r) { if (open) openInBrowser(`http://127.0.0.1:${r.port}/`); return `http://127.0.0.1:${r.port}/`; }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error('Board startup did not pass the identity check. Inspect ' + LOG_FILE);
 }
 
 // ---------------------------------------------------------------------------
-// Project hooks, user hooks and first-work checks can arrive together. Let one
+// Project hooks and first-work checks can arrive together. Let one
 // caller open the browser and reuse connected dashboards across linked worktrees.
 async function sessionBoard() {
   const dir = path.join(TASKS_DIR, SECURE_DIR_NAME);
@@ -1051,7 +1067,12 @@ async function sessionBoard() {
     const ping = await fetch(new URL('/api/ping', url), { redirect: 'error', signal: AbortSignal.timeout(1500) });
     const info = await ping.json();
     if (info.boardId !== boardIdentity().boardId) throw Error('Board identity mismatch');
-    if (!info.viewers && process.env.SHAUGHV_TASKS_NO_OPEN !== '1') openInBrowser(url);
+    if (owner && info.autoOpen === true && !info.viewers && process.env.SHAUGHV_TASKS_NO_OPEN !== '1') {
+      openInBrowser(url);
+    } else if (owner) {
+      // A quiet start must not suppress the next opted-in launch.
+      fs.rmSync(lock, { force: true });
+    }
     return url;
   } catch (error) {
     if (owner) fs.rmSync(lock, { force: true });
@@ -1068,7 +1089,7 @@ async function sessionBoard() {
 function reminderFor(event, hookInput, url) {
   switch (event) {
     case 'SessionStart':
-      return { key: 'session', text: `[task board] ${url} · node .tasks/board-server.mjs agent brief [ID]. Plain English throughout. Put jargon in evidence. Local checkin/checkout, durable comment. Finish with the problem, investigation, solution, changes and checks. Before a requested commit, use handoff [ID] and include relevant tracked records, even for partial work.` };
+      return { key: 'session', text: `[task board] ${url} · Work in the background. Open only on request with node .tasks/board-server.mjs ensure --open. Use node .tasks/board-server.mjs agent brief [ID] or agent checkins [ID]. Plain English throughout. Put jargon in evidence. Local checkin/checkout, durable comment. Finish with the problem, investigation, solution, changes and checks. Before a requested commit, use handoff [ID] and include relevant tracked records, even for partial work.` };
     case 'PostToolUse': {
       const cmd = (hookInput?.tool_input?.command || '').toString();
       if (/\bgit\s+push\b/.test(cmd)) return { key: 'push', text: `[task board] Update the task if the push changed its outcome.` };
