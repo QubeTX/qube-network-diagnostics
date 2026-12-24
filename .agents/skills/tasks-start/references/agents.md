@@ -1,10 +1,12 @@
 # Agent operations
 
-Run these from the selected project. The client starts or reuses its local board and verifies its identity. Each command writes one JSON result to stdout. Errors go to stderr with a nonzero exit code.
+Run these from the selected project. The client starts or reuses its local board and verifies its identity. All agent actions work with the browser closed. Each command writes one JSON result to stdout. Errors go to stderr with a nonzero exit code.
 
 | Action after `node .tasks/board-server.mjs agent` | Effect |
 | --- | --- |
 | `home` / `home overview` / `home tasks` / `home agents` | Read or change the default screen. Map “board” to Tasks and “activity” to Agents. The saved choice is returned directly. |
+| `auto-open [on\|off]` | Read or change automatic opening at the start of work. Off by default. Local to this project and its linked worktrees. Use only on request. |
+| `checkins [ID]` | Read the latest report from each session still checked in, optionally for one task. Check the report and last-seen times before assuming someone is online. |
 | `handoff [ID]` | Brief plus the live board’s branch, upstream and changed task records. No staging or network sync. |
 | `archive` / `archive --search WORDS` | Ten most recent matching snapshots by title or ID. |
 | `archive ID` / `archive FILE` | Latest completion for that ID, or one exact filename from the list. Includes the introducing commit when available. |

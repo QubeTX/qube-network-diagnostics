@@ -3,7 +3,7 @@
   "git": "tracked",
   "hooks": "shared",
   "createdAt": "2026-07-17",
-  "pluginVersion": "1.10.0",
+  "pluginVersion": "1.11.1",
   "boardTitle": "ND-300",
   "hosts": {
     "claude": {

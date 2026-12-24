@@ -13,7 +13,7 @@ For uploaded files or a copied task snapshot, follow
 proposed updates, without claiming a local board was launched or changed.
 
 Do not equate a ChatGPT Project with this plugin's local project directory. Do not
-assume a cloud session can reach the user's localhost. Use the current host's browser
+assume a cloud session can reach the user's localhost. When asked to show the board, use the current host's browser
 panel when it can reach the verified board; otherwise provide the local launch path.
 
 ## Instructions and invocation
@@ -53,8 +53,8 @@ Record choices under `config.json.hosts`, preserving unknown fields and legacy `
 
 Valid recorded states are `enabled`, `declined`, and `unavailable`. No entry means the
 host has not been configured. The setup message in the README authorizes hooks for the
-current tool in the repository open in that chat. On a general board request without
-a hook choice, offer hooks for the active host. Persist a decline. Resume never re-asks a recorded
+current tool in the repository open in that chat. On a new setup request without
+a hook choice, offer hooks for the active host. Skip offers when simply opening an existing board. Persist a decline. Resume never re-asks a recorded
 choice. An unavailable host stays manual until the user requests setup again.
 Legacy `hooks: local|shared` records placement, not consent. Infer enabled only from
 positively identified installed board hooks; never install a missing hook from that
@@ -112,7 +112,7 @@ Merge the generated block and retain permissions, tools, and all unrelated hooks
 Both blocks use SessionStart, PostToolUse for Bash commits/pushes, and SubagentStart/Stop.
 Only Claude's PostToolUse matcher includes ExitPlanMode. Codex's `update_plan` is not
 an approval event; an approved plan is captured from the actual user conversation.
-SessionStart opens the board if needed and emits plain context; the other events emit `hookSpecificOutput` with
+SessionStart supplies plain context. Only a top-level start with automatic opening enabled can request a tab. The other events emit `hookSpecificOutput` with
 `additionalContext`. The existing server owns cooldowns and board identity checks.
 
 ### Merge, repair, remove

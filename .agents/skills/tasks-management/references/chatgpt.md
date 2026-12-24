@@ -10,7 +10,7 @@ completion rules as Codex. Verify board identity before using a localhost API, a
 write only through tools that actually reach that project. Keep the shared memory file
 at `.tasks/CLAUDE.md`; do not rename it or make a second host-specific copy.
 
-Open the board in the host's browser panel when available. If the session runs remotely,
+Only when asked to show the board, use the host's browser panel if available. If the session runs remotely,
 its localhost is not the user's computer. Use a supported preview mechanism or give the
 user a local launch instruction; do not expose the board publicly as a workaround.
 

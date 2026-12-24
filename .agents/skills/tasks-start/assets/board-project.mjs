@@ -274,6 +274,23 @@ export function localActivity(board, broadcast, save) {
   const persist = () => save(file, Buffer.from(JSON.stringify(state)));
   function update(input) {
     const { key, task, tree, action } = input;
+    if (action === 'auto-open') {
+      if (input.enabled !== undefined) {
+        if (typeof input.enabled !== 'boolean') throw Error('Invalid automatic opening preference');
+        save(file, Buffer.from(JSON.stringify({ ...state, autoOpen: input.enabled })));
+        state.autoOpen = input.enabled;
+      }
+      return { autoOpen: state.autoOpen === true };
+    }
+    if (action === 'checkins') {
+      const checkins = Object.values(state.sessions)
+        .filter((s) => !s.ended && (!task || s.task === task))
+        .map((s) => ({
+          task: s.task, by: s.by, update: s.history[0]?.entry, at: s.at, seen: s.seen,
+          self: s.key === key, sameCheckout: s.tree === tree,
+        }));
+      return { checkins };
+    }
     if (action === 'home') {
       if (input.home === undefined) return { home: state.home || 'overview' };
       if (!['overview', 'tasks', 'agents'].includes(input.home)) throw Error('Invalid starting view');
@@ -357,6 +374,9 @@ export function localActivity(board, broadcast, save) {
     return notes.length ? { overlap: notes.slice(0, 3), ...(notes.length > 3 && { more: notes.length - 3 }) } : {};
   }
   return {
+    get autoOpen() {
+      return state.autoOpen === true;
+    },
     get home() {
       return state.home;
     },

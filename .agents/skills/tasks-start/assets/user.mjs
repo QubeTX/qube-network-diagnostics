@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { resolveUpdate, versionOrder } from './updates.mjs';
 
@@ -31,9 +31,8 @@ function current(base) {
   return v;
 }
 
-// Install only a SessionStart entry in the selected host. Leave all unrelated
-// commands, permissions and plugin settings in place.
-function sessionHook(root, host, launcher, remove) {
+// Retire only our old account opener. Project hooks still supply context and presence.
+function removeSessionHook(root, host, launcher) {
   const file = path.join(root, host === 'codex' ? 'hooks.json' : 'settings.json');
   const before = read(file);
   const settings = JSON.parse(before.replace(/^\uFEFF/, '') || '{}');
@@ -45,64 +44,12 @@ function sessionHook(root, host, launcher, remove) {
     const hooks = group.hooks.filter((h) => h.command !== command);
     return hooks.length === group.hooks.length ? [group] : hooks.length ? [{ ...group, hooks }] : [];
   });
-  if (!remove) entries.push({ hooks: [{ type: 'command', command, timeout: 10 }] });
   if (JSON.stringify(entries) !== JSON.stringify(prior)) {
-    settings.hooks ??= {};
     if (entries.length) settings.hooks.SessionStart = entries;
     else delete settings.hooks.SessionStart;
     if (!Object.keys(settings.hooks).length) delete settings.hooks;
     save(file, JSON.stringify(settings, null, 2) + '\n');
   }
-  return file;
-}
-
-// Opening a session alone never installs or downloads anything. Only run an
-// existing board whose executable files match the user installation.
-async function onSessionStart() {
-  const input = JSON.parse(fs.readFileSync(0, 'utf8') || '{}');
-  if (
-    input.source === 'compact' ||
-    input.agent_id ||
-    typeof input.cwd !== 'string' ||
-    !path.isAbsolute(input.cwd)
-  )
-    return;
-  let project = fs.realpathSync(input.cwd);
-  while (!fs.existsSync(path.join(project, '.tasks'))) {
-    if (fs.existsSync(path.join(project, '.git')) || project === path.dirname(project)) return;
-    project = path.dirname(project);
-  }
-  if (project === os.homedir() || project === path.dirname(project)) return;
-  const assets = path.join(here, '.releases', current(here), 'skills', 'tasks-start', 'assets');
-  const { primaryProject } = await import(pathToFileURL(path.join(assets, 'board-project.mjs')));
-  const board = path.join(primaryProject(project), '.tasks');
-  if (!fs.existsSync(path.join(board, 'TASKS.md')) || fs.realpathSync(board) !== board) return;
-  // Only open an initialized local board. Cloning a repo alone should not launch it.
-  const manifest = path.join(board, '.install-manifest.json');
-  if (
-    !fs.lstatSync(manifest, { throwIfNoEntry: false })?.isFile() ||
-    JSON.parse(read(manifest)).status !== 'complete'
-  )
-    return;
-  for (const name of [
-    'board-server.mjs',
-    'board-project.mjs',
-    'board-archive.mjs',
-    'board-agent.mjs',
-    'board-records.js',
-    'dashboard.html',
-    'workspace.js',
-  ]) {
-    const file = path.join(board, name);
-    if (
-      !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() ||
-      !fs.readFileSync(file).equals(fs.readFileSync(path.join(assets, name)))
-    )
-      return;
-  }
-  for (const name of ['secure', '.board-server.log', '.board-server.json', '.board-local.json'])
-    if (fs.lstatSync(path.join(board, name), { throwIfNoEntry: false })?.isSymbolicLink()) return;
-  launch(board);
 }
 
 function launch(board) {
@@ -144,7 +91,7 @@ function configure(host, remove) {
   const rest =
     stop < 0 ? before : before.slice(0, start) + before.slice(stop + end.length).replace(/^\r?\n/, '');
   if (remove) {
-    sessionHook(root, host, launcher, true);
+    removeSessionHook(root, host, launcher);
     if (start >= 0) save(instructions, rest);
     return { host, instructions, enabled: false };
   }
@@ -176,9 +123,10 @@ function configure(host, remove) {
     'In a trusted project, run ' +
       '\x60node "' +
       launcher +
-      '"\x60 once at session start if .tasks exists, otherwise before edits or multi-step work. Respect opt-outs. ' +
+      '"\x60 once before edits or multi-step work. Respect opt-outs. Use --no-open for subagents or maintenance. ' +
+      'Keep task work in the background. Only on request, open once with \x60node .tasks/board-server.mjs ensure --open\x60 or set this repo’s startup preference with \x60agent auto-open on|off\x60 (default off). ' +
       'For SHAUGHV Tasks use \x60node .tasks/board-server.mjs agent\x60 to reuse or create one task, ' +
-      'write descriptions, comments, results and local checkins/checkouts in plain English. Put code and logs in evidence. ' +
+      'read local updates with checkins [ID], write descriptions, comments, results and local checkins/checkouts in plain English. Put code and logs in evidence. ' +
       'Comment discoveries, setbacks and resolutions. Finish verified work with the problem, how you investigated, why and what changed and what passed. ' +
       'Use home [overview|tasks|agents] for defaults. When resuming tracked work from another device, fast-forward the clean upstream branch first, then brief [ID]. ' +
       'For requested commits, use handoff [ID], leave unfinished tasks open with next steps and include related tracked board records, notes and archive files. Keep setup and local state out. Push only when authorized.',
@@ -189,9 +137,9 @@ function configure(host, remove) {
     start < 0
       ? before + (before && !before.endsWith('\n') ? '\n' : '') + rule
       : before.slice(0, start) + rule + before.slice(stop + end.length).replace(/^\r?\n/, '');
-  const hook = sessionHook(root, host, launcher, false);
+  removeSessionHook(root, host, launcher);
   save(instructions, after);
-  return { host, instructions, launcher, hook, enabled: true, version };
+  return { host, instructions, launcher, enabled: true, version };
 }
 
 async function prepare(values) {
@@ -231,8 +179,8 @@ try {
         }
       : { remove: { type: 'boolean' } },
   });
-  if (values['session-start']) await onSessionStart();
-  else console.log(JSON.stringify(work ? await prepare(values) : configure(positionals[0], values.remove)));
+  // Older host sessions can still invoke the retired command. Do nothing, even in a new repo.
+  if (!values['session-start']) console.log(JSON.stringify(work ? await prepare(values) : configure(positionals[0], values.remove)));
 } catch (error) {
   console.error(error.stderr?.trim() || error.message);
   process.exitCode = 1;

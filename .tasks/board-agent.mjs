@@ -9,6 +9,8 @@ import { primaryProject, sessionInfo } from './board-project.mjs';
 const usage = [
   'node .tasks/board-server.mjs agent <action>',
   'home [overview|tasks|agents]   show or set the default view',
+  'auto-open [on|off]   show or set automatic opening for this board on this device (default off)',
+  'checkins [ID]   read the latest local updates from checked-in agents',
   'archive [ID | FILE | --search WORDS]   recent completions or one full snapshot',
   'Check-ins stay local. Comments and result notes travel with tracked tasks.',
   'Use plain English for every task and update. Put technical details in evidence.',
@@ -101,6 +103,20 @@ export async function agent(argv, connect, origin) {
     return response.json();
   };
   const run = (words) => operate(words, async () => connection);
+  if (action === 'auto-open') {
+    if (args.length > 2 || (id !== undefined && !['on', 'off'].includes(id)))
+      throw Error('Use auto-open [on|off].');
+    const result = await send('activity', { action, enabled: id === undefined ? undefined : id === 'on' });
+    if (typeof result.autoOpen !== 'boolean') throw Error('Update this board to use auto-open.');
+    return result;
+  }
+  if (action === 'checkins') {
+    if (args.length > 2 || (id !== undefined && !/^[a-z0-9]{2,8}$/.test(id)))
+      throw Error('Use checkins [ID].');
+    const result = await send('activity', { action, task: id });
+    if (!Array.isArray(result.checkins)) throw Error('Update this board to read check-ins.');
+    return result;
+  }
   if (action === 'home') {
     const home = id?.toLowerCase();
     if (args.length > 2 || (id !== undefined && !['overview', 'tasks', 'agents'].includes(home)))

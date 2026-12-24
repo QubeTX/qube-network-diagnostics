@@ -2,7 +2,7 @@
 name: tasks-start
 description: >
   Set up, open, repair, upgrade, or resume a shaughv-tasks board in a project folder.
-  Use for "set up my task board", "use Tasks across projects", "open my board", "change my default board view", or tasks-start.
+  Use for "set up my task board", "use Tasks across projects", "open my task board", "show me the board", "open my board", "stop opening the board automatically", "open the board when work starts", "change my default board view", or tasks-start.
   Creates the local dashboard and shared workplace memory, preserves existing work,
   and resumes from the current task notes. Use tasks-create to add work and
   tasks-update to triage or sync an existing board.
@@ -17,6 +17,21 @@ in `agent evidence ID --by NAME --text DETAILS`, hidden from board views. Never 
 Give the user a working board and a clear place to resume. Codex is the primary local
 workflow. The same task files can support ChatGPT when its available tools can access
 them; ordinary uploaded files are snapshots, not a live board connection.
+
+## Open once or change automatic opening
+
+Keep tasks, check-ins, repairs, upgrades and ordinary resumes in the background. The browser
+opens only on an explicit request or a previously enabled startup preference.
+
+In a trusted local project with an existing board, run the requested command directly from
+the checkout and stop. Skip setup, network checks, hook offers and loading task history.
+
+- **Open now** — `node .tasks/board-server.mjs ensure --open` starts or reuses the verified server and asks the system to open it once. Return the URL without opening it again. For a link or a host browser panel, use `ensure` alone. A one-time open leaves startup unchanged.
+- **Open when work starts in this repo** — `node .tasks/board-server.mjs agent auto-open on`. Use `off` to stop or omit the value to inspect. Confirm the returned `autoOpen` value. Default off, including upgrades. The setting persists on this device across linked worktrees. It never changes another project or opens a tab on its own.
+- **See who is working** — `node .tasks/board-server.mjs agent checkins [ID]` returns the latest local updates. Use `agent brief [ID]` for task context.
+
+If the project lacks the requested command, set up or upgrade below and retry. When setup
+already returned a verified URL, open that URL once for an explicit open request.
 
 ## Check access before setup
 
@@ -60,7 +75,7 @@ Reconcile a missing root ignore entry when config already says the board is loca
 
 Run `node "<loaded-skill-dir>/assets/setup.mjs" --project "<project>"`. It provisions the
 bundled display assets, repairs or upgrades the dashboard, and returns a verified URL.
-Open that URL for the human. Use `--repair` to keep a stopped board stopped. New Git boards
+Open that URL only if requested. Use `--repair` to keep a stopped board stopped. New Git boards
 are shareable by default. Honor a personal-board request with `--local` on first setup.
 Existing tracking, meaningful titles, custom columns, and Markdown records take precedence.
 
@@ -71,7 +86,7 @@ URL and hook status. Complete a
 `needs-merge` result using the indicated project settings. Surface pending native review.
 Other tools can use the board directly. [Host setup](references/hosts.md)
 
-Each explicit start checks GitHub for a stable release and applies a verified update
+Each setup or upgrade checks GitHub for a stable release and applies a verified update
 locally. No login is required. Use `--offline` to skip the check. If `update.skills` is
 present, use that directory for the remaining steps. On `installed`, read its updated
 `tasks-start/SKILL.md` once and continue at step 3. On `unavailable`, report the reason
@@ -112,7 +127,7 @@ do not prevent setup. Do not invent people, tasks, or context to make an empty b
 
 ## Finish
 
-Report the project title, verified board link, tracking choice, and what was set up or
+For a setup request, report the project title, verified board link, tracking choice, and what was set up or
 repaired. Mention missing display assets or pending native hook review when applicable.
 Keep implementation details out of the ordinary orientation. For further work, route to
 tasks-create (capture), tasks-update (triage/sync), or tasks-remove (retire the board).
