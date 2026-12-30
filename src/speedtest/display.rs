@@ -14,6 +14,14 @@ pub struct SpeedQXDisplay {
     json_mode: bool,
 }
 
+fn step_label(step: u32, total: u32) -> String {
+    if total == 0 {
+        step.to_string()
+    } else {
+        format!("{step}/{total}")
+    }
+}
+
 impl SpeedQXDisplay {
     pub fn new(use_ascii: bool, use_colors: bool, json_mode: bool) -> Self {
         Self {
@@ -48,7 +56,7 @@ impl SpeedQXDisplay {
             return ProgressBar::hidden();
         }
         let pb = ProgressBar::new_spinner();
-        let template = format!("  [{{spinner}}] [{}/{}] {{msg}}", step, total);
+        let template = format!("  [{{spinner}}] [{}] {{msg}}", step_label(step, total));
         pb.set_style(
             ProgressStyle::default_spinner()
                 .template(&template)
@@ -65,7 +73,10 @@ impl SpeedQXDisplay {
             return ProgressBar::hidden();
         }
         let pb = ProgressBar::new(100);
-        let template = format!("  [{{bar:20.cyan/dim}}] [{}/{}] {{msg}}", step, total);
+        let template = format!(
+            "  [{{bar:20.cyan/dim}}] [{}] {{msg}}",
+            step_label(step, total)
+        );
         pb.set_style(
             ProgressStyle::default_bar()
                 .template(&template)
@@ -98,42 +109,76 @@ pub fn render_results(result: &SpeedTestResult, use_ascii: bool, use_colors: boo
             ("Download", &measurement.download),
             ("Upload", &measurement.upload),
         ] {
-            output.push_str(&format!(
-                "  {name}: {}\n",
-                estimate
-                    .sustained_mbps
-                    .map(format_mbps)
-                    .unwrap_or_else(|| "Unavailable".into())
-            ));
-            output.push_str(&format!(
-                "    Estimated ceiling: {}\n",
-                estimate
-                    .ceiling_mbps
-                    .map(format_mbps)
-                    .unwrap_or_else(|| "Not established".into())
-            ));
-            for warning in &estimate.warnings {
-                output.push_str(&format!("    {warning}\n"));
-            }
-        }
-        if let Some(ping) = result.ping_ms {
-            output.push_str(&format!("\n  Ping: {ping:.1} ms (median idle HTTP RTT)\n"));
-        }
-        if let Some(jitter) = result.jitter_ms {
-            output.push_str(&format!("  Jitter: {jitter:.1} ms (P95 - P50)\n"));
-        }
-        if let Some(latency) = &result.http_latency {
-            for (name, values) in [("Download", &latency.download), ("Upload", &latency.upload)] {
-                if let Some(stats) = super::LatencyStats::from_rtts(values) {
-                    output.push_str(&format!(
-                        "  {name}-loaded HTTP RTT: {:.1} ms (median)\n",
-                        stats.p50
-                    ));
+            let q = if estimate.qualification == "provisional" {
+                " (provisional)"
+            } else {
+                ""
+            };
+            let speed = estimate
+                .sustained_mbps
+                .map(|v| format!("{v:.2} Mbps"))
+                .unwrap_or_else(|| "Unavailable".into());
+            output.push_str(&format!("  {name}: {speed}{q}\n"));
+            for c in &estimate.contributors {
+                output.push_str(&format!(
+                    "    {}: {:.2} Mbps ({:.1}%)",
+                    c.network,
+                    c.mbps,
+                    c.weight * 100.
+                ));
+                if let Some([a, b, d]) = c.median_of {
+                    output.push_str(&format!(" · median of {a:.2}, {b:.2}, {d:.2}"));
                 }
+                output.push('\n');
+            }
+            let repeat = estimate
+                .fastest
+                .as_ref()
+                .map(|f| format!("{:.2} Mbps via {}", f.mbps, f.network))
+                .unwrap_or_else(|| {
+                    "Unconfirmed (needs two positive passes within 10% on one route)".into()
+                });
+            output.push_str(&format!("    Fastest repeatable: {repeat}\n"));
+        }
+        let lat = &measurement.latency;
+        let ms = |n: Option<f64>| {
+            n.map(|v| format!("{v:.2} ms"))
+                .unwrap_or_else(|| "Unavailable".into())
+        };
+        output.push_str(&format!(
+            "\n  Ping: {} · Jitter: {}\n",
+            ms(lat.ping),
+            ms(lat.jitter)
+        ));
+        for (name, loaded) in [("Download", &lat.download), ("Upload", &lat.upload)] {
+            if let (Some(t), Some(delta)) = (loaded.ms, loaded.delta) {
+                output.push_str(&format!(
+                    "  {name}-loaded HTTP RTT: {t:.2} ms ({delta:+.2} ms vs idle)\n"
+                ));
             }
         }
-        output.push_str(&format!("\n  Payload confirmed: {} · budget used: {} / {}\n  Ended: {} · {:.1}s · Methodology 5.0\n", format_bytes(measurement.bytes_transferred), format_bytes(measurement.budget_bytes), format_bytes(measurement.byte_limit), measurement.stop_reason, result.duration_s));
-        for provider in &result.providers {
+        output.push_str(&format!(
+            "  HTTP requests failed: {}/{} · packet loss unavailable\n",
+            lat.failures, lat.attempts
+        ));
+        output.push_str(&format!(
+            "\n  Payload confirmed: {} · budget used: {} / {}\n  Ended: {} · {:.1}s · Methodology {}\n",
+            format_bytes(measurement.bytes_transferred),
+            format_bytes(measurement.budget_bytes),
+            format_bytes(measurement.byte_limit),
+            measurement.stop_reason,
+            result.duration_s,
+            result.methodology_version,
+        ));
+        for provider in result
+            .providers
+            .iter()
+            .filter(|p| p.provider == "M-Lab NDT7" || p.error.is_some())
+        {
+            if let Some(err) = &provider.error {
+                output.push_str(&format!("  {}: {err}\n", provider.provider));
+                continue;
+            }
             output.push_str(&format!(
                 "  {}{}: {} down / {} up\n",
                 provider.provider,

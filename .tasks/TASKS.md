@@ -24,6 +24,7 @@
   - [x] Record evidence and justified conclusions without claiming unproven comparative accuracy
 
 ## Done
+- [x] **Compare ND-300 speed measurements with SpeedQX 6.2 and bring validated improvements to both native commands** (owner Codex) #414cb4
 - [x] **Keep task tracking in the background until the board is requested** (owner Codex) #bcf10c
 - [x] **Speed up Windows and Linux technician checks** - shipped 4.2.2 and verified the Global MSI upgrade (owner codex) (done 2026-12-13) #perf421
   - [x] Compare technician timing and report coverage on Windows

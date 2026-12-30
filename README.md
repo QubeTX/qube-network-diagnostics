@@ -3,7 +3,7 @@
 [![Build Status](https://github.com/QubeTX/qube-network-diagnostics/actions/workflows/release.yml/badge.svg)](https://github.com/QubeTX/qube-network-diagnostics/actions/workflows/release.yml)
 [![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-blue)](LICENSE)
 
-Cross-platform network diagnostic tool for Windows, macOS, and Linux. Includes **SpeedQX**, a standalone speed test using SpeedQX Methodology v5.
+Cross-platform network diagnostic tool for Windows, macOS, and Linux. Includes **SpeedQX**, a standalone speed test using SpeedQX Methodology v6.2.
 
 ## Features
 
@@ -204,7 +204,7 @@ nd300 fix --help    # subcommand-specific help
 ### speedqx — Standalone Speed Test
 
 ```sh
-# Quick, 90-second overall cap, Cloudflare-only without M-Lab consent
+# Quick, 90-second overall cap, Cloudflare and Clouvider without M-Lab
 speedqx
 
 # Common two-network comparison; M-Lab publishes IP addresses and results
@@ -214,7 +214,7 @@ speedqx --accept-mlab
 speedqx --deep --accept-mlab
 
 # Set a decimal payload byte ceiling; Ctrl-C preserves partial results
-speedqx --max-bytes 250000000
+speedqx --max-bytes 1000000000
 speedqx --json
 ```
 
@@ -273,10 +273,10 @@ For Windows MSI updates, ND-300 reports elapsed time while Windows Installer run
 | `--ascii` | Use ASCII characters instead of Unicode box-drawing |
 | `--no-color` | Disable colored output |
 | `--fast` | Skip the speed test (faster execution) |
-| `--deep` | Use the five-minute Deep speed profile; Quick is the default |
+| `--deep` | Use the ten-minute Deep speed profile; Quick is the default |
 | `--max-bytes <BYTES>` | Set a payload budget; defaults are 5 GB Quick / 20 GB Deep |
 | `--accept-mlab` | Consent to M-Lab publication of results and IP addresses |
-| `--speed-duration <SECS>` | Legacy parse-compatible alias; v5 uses its bounded profile schedule |
+| `--speed-duration <SECS>` | Legacy parse-compatible alias; v6.2 uses its bounded profile schedule |
 | `--verbose` | Show additional debug/trace information |
 | `-d, --dns` | Change DNS servers and verify connectivity (requires elevated privileges) |
 | `-f, --fix` | Run the diagnostic-driven triage / fix loop (requires elevated privileges). Equivalent to `nd300 fix`. |
@@ -305,15 +305,15 @@ For Windows MSI updates, ND-300 reports elapsed time while Windows Installer run
 | `--json` | Output results as JSON |
 | `--ascii` | Use ASCII characters instead of Unicode box-drawing |
 | `--no-color` | Disable colored output |
-| `--deep` | Five-minute Deep profile; Quick is the default |
+| `--deep` | Ten-minute Deep profile; Quick is the default |
 | `--fast` | Explicit alias for the default Quick profile |
 | `--accept-mlab` | Consent to M-Lab publication of results and IP addresses |
 | `--max-bytes <BYTES>` | Override the default 5 GB Quick / 20 GB Deep payload budget |
-| `--duration <VALUE>` | Legacy parse-compatible option; fixed v5 profile schedule applies |
+| `--duration <VALUE>` | Legacy parse-compatible option; fixed v6.2 profile schedule applies |
 | `--fastcom-duration <VALUE>` | Legacy parse-compatible option; Deep supplementary schedule applies |
-| `--latency-probes <N>` | Legacy parse-compatible option; v5 uses twelve idle reference probes |
+| `--latency-probes <N>` | Legacy parse-compatible option; v6.2 targets 20 or 40 idle replies per reference |
 | `--skip-msak` | Skip the M-Lab MSAK multi-stream provider |
-| `--skip-apple` | Legacy alias; Apple is outside the common v5 profile |
+| `--skip-apple` | Legacy alias; Apple is outside the common v6.2 profile |
 | `--update` | Check for updates and install the latest version |
 | `-v, --version` | Print version |
 | `-h, --help` | Print help |
@@ -712,11 +712,11 @@ Older releases could emit `installer_pwsh`; current releases use
 
 ## Speed Test Methodology
 
-SpeedQX measures sustained application throughput on the device and paths tested. Methodology v5 uses monotonic byte counters, a fixed two-second warm-up, and the median of qualifying Cloudflare and M-Lab MSAK primary estimates. NDT7 remains a separate single-stream comparison. A repeatable ceiling needs two non-overlapping three-second windows within 10%; it does not describe the ISP's physical line capacity.
+Both commands use [SpeedQX 6.2](docs/METHODOLOGY-v6.md). Quick normally compares Cloudflare and Clouvider. With explicit publication consent, M-Lab MSAK can take the second slot. When speeds differ by over 20%, the test rechecks both routes within the remaining time and data budget. Unresolved speeds are marked provisional. A repeatable rate needs independent passes on one route within 10%.
 
-Quick is the default, capped at 90 seconds and 5 GB of payload budget. Deep repeats the primary comparison with longer transfers, adds supplementary results, and is capped at five minutes and 20 GB. Both can use a smaller byte ceiling. M-Lab requires explicit consent to publication of measurement results and IP addresses. Without consent, the headline is labeled single-source. HTTP ping is the median idle RTT to the common Cloudflare reference; download-loaded and upload-loaded latency and HTTP failures are separate details. No nominal 95% accuracy claim or UDP loss estimate is inferred.
+Quick stops at 90 seconds or 5 GB by default. Deep reverses the network order for a second round, adds download routes and allows up to ten minutes or 20 GB. Use `--max-bytes` for a custom ceiling. M-Lab publishes IP addresses and measurement results. All M-Lab discovery and transfers require `--accept-mlab`. NDT7 is a separate single-stream diagnostic in Deep.
 
-Read [METHODOLOGY.md](METHODOLOGY.md) for counter, validity, acquisition and aggregation rules. Historical results retain their original version and interpretation. Full-trace TypeScript/Rust replay and controlled transfer evidence are required alongside native platform acceptance; green formulas alone do not establish accuracy.
+The [v5 contract](METHODOLOGY.md) and replay stay available for historical results.
 
 ## License
 

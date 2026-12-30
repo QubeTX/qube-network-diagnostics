@@ -1,7 +1,10 @@
 pub mod acquisition_v5;
-pub mod engine_v5;
+pub mod engine_v6;
+pub mod latency_v6;
 pub mod measurement_v5;
-pub use engine_v5::run;
+pub mod measurement_v6;
+pub mod plan_v6;
+pub use engine_v6::run;
 pub(crate) mod adaptive;
 pub mod applenq;
 pub mod cachefly;
@@ -25,9 +28,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex as StdMutex};
 use std::time::{Duration, Instant};
 
-/// SpeedQX methodology version stamped into every result payload
-/// (METHODOLOGY.md §1). Byte-identical to the website/app implementations.
-pub const METHODOLOGY_VERSION: &str = "4.0";
+/// Active methodology, checked against the embedded contract in the replay tests.
+pub const METHODOLOGY_VERSION: &str = "6.2";
+const V4_METHODOLOGY_VERSION: &str = "4.0";
 
 /// Per-provider hard cap in FAST mode (METHODOLOGY.md §8): a provider that
 /// hasn't converged reports what it has; a stuck one is abandoned. This is the
@@ -68,16 +71,14 @@ pub enum TestDuration {
     Auto,
 }
 
-/// Which providers to run (METHODOLOGY.md §3).
+/// The active engine uses Quick or Deep. The v4 reference retains its original sets.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ProviderSet {
-    /// FULL: every provider — Cloudflare, NDT7, MSAK, LibreSpeed, fast.com,
-    /// CacheFly, Vultr, Apple networkQuality (speedqx default).
+    /// Deep, including additional download routes.
     All,
-    /// FAST: Cloudflare + NDT7 + MSAK, with per-provider empirical-Bernstein
-    /// confidence-sequence early stop (RTT-gated) and a 25 s per-provider cap.
+    /// Quick, the default in both commands.
     Fast,
-    /// Diagnostic subset: Cloudflare + NDT7 only (nd300 default).
+    /// Legacy subset in the v4 reference. Maps to Quick for new runs.
     Diagnostic,
 }
 
@@ -87,17 +88,17 @@ pub struct SpeedTestConfig {
     pub max_bytes: Option<u64>,
     pub mlab_consent: bool,
     pub cancel: Arc<std::sync::atomic::AtomicBool>,
-    /// Duration per direction for CF, NDT7, LibreSpeed, MSAK, Apple (default: 30s)
+    /// Legacy transfer duration. Current runs use the profile schedule.
     pub duration: TestDuration,
-    /// Duration per direction for fast.com (default: Auto)
+    /// Legacy fast.com duration.
     pub fastcom_duration: TestDuration,
-    /// Number of latency probes
+    /// Legacy probe count. Current runs use the profile target.
     pub latency_probes: u32,
     /// Which providers to run
     pub provider_set: ProviderSet,
-    /// Run the M-Lab MSAK multi-stream provider (All mode only)
+    /// Allow MSAK in either profile when publication consent is present.
     pub msak_enabled: bool,
-    /// Run the Apple networkQuality provider (All mode only)
+    /// Apple networkQuality is available in the legacy reference only.
     pub apple_enabled: bool,
     /// Enable colored output
     pub use_colors: bool,
@@ -335,25 +336,25 @@ pub struct ProviderResult {
 
 /// Aggregated speed test result (used by both speedqx and nd300).
 ///
-/// New runs carry v5 sustained measurements and acquisition provenance.
+/// New runs carry v6.2 sustained measurements and acquisition provenance.
 /// Retained v4 fields support the historical reference path; empty legacy
-/// capacity/consensus objects are omitted from the v5 serialized result.
+/// capacity/consensus objects are omitted from the current serialized result.
 #[derive(Debug, Clone, Serialize)]
 pub struct SpeedTestResult {
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub measurement: Option<engine_v5::MeasurementSummary>,
+    pub measurement: Option<engine_v6::MeasurementSummary>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub http_latency: Option<engine_v5::HttpLatency>,
+    pub http_latency: Option<engine_v6::HttpLatency>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
-    /// Interpretation contract: "5.0" for current runs, "4.0" for the reference.
+    /// Interpretation contract: "6.2" for current runs, "4.0" for the reference.
     pub methodology_version: &'static str,
     /// Producer platform identifier ("cli").
     pub platform: &'static str,
     /// Test mode: "full" / "fast" / "diagnostic".
     pub provider_set: &'static str,
 
-    /// V5 median idle HTTP RTT; the retained v4 path uses its original minimum.
+    /// Mean of qualified median idle HTTP RTTs; the retained v4 path uses its original minimum.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ping_ms: Option<f64>,
     /// Canonical jitter — PDV (`P95 − P50`).
@@ -362,9 +363,9 @@ pub struct SpeedTestResult {
     /// Compatibility jitter (RFC 3550 EWMA).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jitter_rfc3550: Option<f64>,
-    /// V5 sustained download alias. Consult measurement for nullable validity.
+    /// Measured sustained download alias. Consult measurement for nullable validity.
     pub download_mbps: f64,
-    /// V5 sustained upload alias. Consult measurement for nullable validity.
+    /// Measured sustained upload alias. Consult measurement for nullable validity.
     pub upload_mbps: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub packet_loss_pct: Option<f64>,
@@ -1051,7 +1052,7 @@ where
         measurement: None,
         http_latency: None,
         warnings: vec![],
-        methodology_version: METHODOLOGY_VERSION,
+        methodology_version: V4_METHODOLOGY_VERSION,
         platform: "cli",
         provider_set,
         ping_ms: agg.ping,
@@ -1091,9 +1092,10 @@ pub fn format_mbps(mbps: f64) -> String {
 
 /// Format bytes for display
 pub fn format_bytes(bytes: u64) -> String {
-    const KB: u64 = 1024;
-    const MB: u64 = 1024 * KB;
-    const GB: u64 = 1024 * MB;
+    // The contract and --max-bytes use decimal MB and GB.
+    const KB: u64 = 1000;
+    const MB: u64 = 1000 * KB;
+    const GB: u64 = 1000 * MB;
 
     if bytes >= GB {
         format!("{:.2} GB", bytes as f64 / GB as f64)

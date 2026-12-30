@@ -72,7 +72,8 @@ pub(super) static GUIDES: &[Guide] = &[
             ("Throughput", "Download and upload rates are application payload in megabits per second on the tested paths. Compare the same device, interface and provider under similar background traffic."),
             ("Idle and loaded latency", "The speed test’s HTTP timing includes an application request. The core ping uses ICMP. During transfers, compare loaded latency with the idle baseline from the same test and path."),
             ("Bufferbloat", "A queue can build when a busy link receives traffic faster than it can send it. A rise in latency under verified upload or download load helps identify that behavior. The grade needs valid measurements in both directions."),
-            ("Coverage", "A sustained result summarizes qualifying transfer intervals. A repeatable ceiling requires supporting intervals. A time or byte limit can leave a direction unmeasured. The --fast diagnostic still measures ICMP ping while skipping the speed test."),
+            ("Fastest repeatable", "Two separate positive passes on one route must agree within 10% of the faster rate. The lower rate qualifies. With three passes, the median qualifies if a pair agrees. A single peak cannot qualify."),
+            ("Coverage", "Each qualifying network has equal weight. Quick rechecks all contributing networks in a direction when rates differ by over 20%. A provisional result means at least one rate still lacks a complete same-route check. Time or data limits can leave a direction unmeasured. The --fast diagnostic still measures ICMP ping while skipping the speed test."),
         ],
     },
     Guide {

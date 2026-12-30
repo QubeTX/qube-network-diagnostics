@@ -237,14 +237,8 @@ pub struct TechnicianResults {
 ///
 /// Diagnostics shell out and resolve hostnames, which on a badly-broken
 /// network could still take longer than is useful even though each individual
-/// call is bounded. The cap must scale with `--speed-duration`: the
-/// diagnostic speed test runs the CF + NDT7 providers sequentially, each
-/// doing a download AND an upload for `speed_duration` seconds per direction,
-/// so the legitimate speed-test floor is ~`4 * speed_duration` (2 providers ×
-/// 2 directions). A fixed 90s would falsely truncate a deliberately long
-/// speed test (e.g. `--speed-duration 60`). 30s of headroom covers
-/// discovery/latency probes and the non-speed diagnostics; a 90s floor keeps
-/// the default/`--fast` behavior unchanged.
+/// call is bounded. Use the same cap as the selected speed profile plus
+/// headroom for discovery and non-speed diagnostics.
 pub fn run_all_cap(config: &Config) -> std::time::Duration {
     const RUN_ALL_CAP_FLOOR: std::time::Duration = std::time::Duration::from_secs(90);
     const RUN_ALL_CAP_HEADROOM: u64 = 30;
@@ -258,7 +252,8 @@ pub fn run_all_cap(config: &Config) -> std::time::Duration {
         RUN_ALL_CAP_FLOOR
     } else {
         std::time::Duration::from_secs(
-            if config.speed_deep { 300 } else { 90 } + RUN_ALL_CAP_HEADROOM,
+            crate::speedtest::measurement_v6::profile(config.speed_deep).cap_ms / 1000
+                + RUN_ALL_CAP_HEADROOM,
         )
         .max(RUN_ALL_CAP_FLOOR)
     };

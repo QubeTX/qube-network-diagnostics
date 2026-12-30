@@ -1,0 +1,28 @@
+{
+  "version": "6.2",
+  "profiles": {
+    "fast": { "capMs": 90000, "directionMs": 10000, "idleCount": 20, "defaultMaxBytes": 5000000000 },
+    "full": { "capMs": 600000, "directionMs": 12000, "idleCount": 40, "defaultMaxBytes": 20000000000 }
+  },
+  "warmupMs": 2000,
+  "minimumMs": 4000,
+  "sampleMs": 500,
+  "confirmationMs": 8000,
+  "tolerance": 0.1,
+  "variationThreshold": 0.2,
+  "minimumPingSamples": 5,
+  "minimumJitterSamples": 20,
+  "parallelUploadThresholdMs": 120,
+  "clouviderUploadMaxBytes": 4194304,
+  "maxRequestBytes": 8000000,
+  "maxReportAgeMs": 1800,
+  "networkGroups": {
+    "cloudflare": "Cloudflare",
+    "msak": "M-Lab",
+    "ndt7": "M-Lab",
+    "librespeed": "Clouvider",
+    "cachefly": "CacheFly",
+    "vultr": "Vultr",
+    "fastcom": "Netflix"
+  }
+}
