@@ -13,6 +13,7 @@
 ## To-Do
 
 ## Active
+- [ ] **Add the ND-300 startup menu and ship both terminal menus** (owner Codex) #72bc61
 
 - [ ] **Preserve the registered Corporate MSI upgrade folder** - reproduce the 3.4.0 report and verify older updaters, release and workstation (owner codex) #msifolder
 

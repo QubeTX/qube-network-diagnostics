@@ -12,9 +12,12 @@ use crate::speedtest::TestDuration;
     about = "ND-300 Network Diagnostic - QubeTX Developer Tools",
     long_about = "ND-300 Network Diagnostic - QubeTX Developer Tools\n\n\
         Cross-platform network diagnostics with 25+ concurrent checks,\n\
-        multi-stage network repair, and DNS configuration management.",
+        multi-stage network repair, and DNS configuration management.\n\n\
+        With no arguments in a terminal, choose User, Technician or Configure.\n\
+        Flags, subcommands and redirected runs skip the startup menu.",
     after_long_help = "EXAMPLES:\n\
-        \x20 nd300              Run standard diagnostics\n\
+        \x20 nd300              Choose User, Technician or Configure\n\
+        \x20 nd300 --user       Run standard diagnostics directly\n\
         \x20 nd300 -t           Open live technician diagnostics\n\
         \x20 nd300 -t --plain   Print the grouped technician report\n\
         \x20 nd300 config       Set account preferences\n\
@@ -39,6 +42,10 @@ pub struct Nd300Cli {
     /// Allow M-Lab tests: M-Lab publishes measurement results and your IP address
     #[arg(long, help_heading = "Speed Test", global = true)]
     pub accept_mlab: bool,
+    /// Run the standard network summary directly
+    #[arg(long, help_heading = "Modes", conflicts_with = "tech")]
+    pub user: bool,
+
     /// Technician mode - full technical report with deep diagnostics
     #[arg(
         short = 't',

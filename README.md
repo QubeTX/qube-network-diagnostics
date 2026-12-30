@@ -136,11 +136,16 @@ cargo build --release
 
 ### nd300 — Network Diagnostic
 
-As of v3.0.0, every action command is available **either as a subcommand or as a flag** — both forms are first-class and produce identical behavior. Pick whichever you prefer.
+In a terminal, run `nd300` and press **Enter** for the User summary, or choose **Technician** for detailed checks. **Configure** opens the same preferences as `nd300 config`. Use the arrow keys or numbers 1–3. Esc goes back from settings and quits at the main menu. Q quits without starting a scan.
+
+Flags, subcommands and redirected input or output skip the startup menu. Use `nd300 --user` to run the standard report directly. The speed test is included by default in both modes. Configure can skip it, and `--speed` can restore it for one scan.
 
 ```sh
-# Default user mode — clean summary
+# Open the menu
 nd300
+
+# Go straight to the User summary
+nd300 --user
 
 # Technician mode — full deep diagnostics
 nd300 -t
@@ -228,7 +233,7 @@ speedqx --json
 ```
 
 
-Bare `nd300` and `nd300 --fast` both show Internet ping in milliseconds and the number of public hosts that replied. Each replying host contributes one average RTT. The speed test has its own HTTP latency measurement.
+`nd300 --user` and `nd300 --fast` both show Internet ping in milliseconds and the number of public hosts that replied. Each replying host contributes one average RTT. The speed test has its own HTTP latency measurement.
 
 ### Live technician workspace
 

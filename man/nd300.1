@@ -1,15 +1,18 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH nd300 1  "nd300 4.3.1"
+.TH nd300 1  "nd300 4.4.0"
 .SH NAME
 nd300 \- ND\-300 Network Diagnostic \- QubeTX Developer Tools
 .SH SYNOPSIS
-\fBnd300\fR [\fB\-\-deep\fR] [\fB\-\-max\-bytes\fR] [\fB\-\-accept\-mlab\fR] [\fB\-t\fR|\fB\-\-tech\fR] [\fB\-\-plain\fR] [\fB\-\-tui\fR] [\fB\-\-speed\fR] [\fB\-T\fR|\fB\-\-title\fR] [\fB\-\-json\fR] [\fB\-\-ascii\fR] [\fB\-\-no\-color\fR] [\fB\-\-verbose\fR] [\fB\-\-fast\fR] [\fB\-\-speed\-duration\fR] [\fB\-d\fR|\fB\-\-dns\fR] [\fB\-f\fR|\fB\-\-fix\fR] [\fB\-c\fR|\fB\-\-clear\-dns\fR] [\fB\-\-uninstall\fR] [\fB\-\-update\fR] [\fB\-y\fR|\fB\-\-yes\fR] [\fB\-v\fR|\fB\-\-version\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIsubcommands\fR]
+\fBnd300\fR [\fB\-\-deep\fR] [\fB\-\-max\-bytes\fR] [\fB\-\-accept\-mlab\fR] [\fB\-\-user\fR] [\fB\-t\fR|\fB\-\-tech\fR] [\fB\-\-plain\fR] [\fB\-\-tui\fR] [\fB\-\-speed\fR] [\fB\-T\fR|\fB\-\-title\fR] [\fB\-\-json\fR] [\fB\-\-ascii\fR] [\fB\-\-no\-color\fR] [\fB\-\-verbose\fR] [\fB\-\-fast\fR] [\fB\-\-speed\-duration\fR] [\fB\-d\fR|\fB\-\-dns\fR] [\fB\-f\fR|\fB\-\-fix\fR] [\fB\-c\fR|\fB\-\-clear\-dns\fR] [\fB\-\-uninstall\fR] [\fB\-\-update\fR] [\fB\-y\fR|\fB\-\-yes\fR] [\fB\-v\fR|\fB\-\-version\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIsubcommands\fR]
 .SH DESCRIPTION
 ND\-300 Network Diagnostic \- QubeTX Developer Tools
 .PP
 Cross\-platform network diagnostics with 25+ concurrent checks,
 multi\-stage network repair, and DNS configuration management.
+.PP
+With no arguments in a terminal, choose User, Technician or Configure.
+Flags, subcommands and redirected runs skip the startup menu.
 .SH OPTIONS
 .TP
 \fB\-v\fR, \fB\-\-version\fR
@@ -37,6 +40,9 @@ Skip the speed test (faster execution)
 \fB\-\-speed\-duration\fR \fI<SPEED_DURATION>\fR [default: 15]
 Legacy duration option; v6.2 uses bounded Quick/Deep schedules
 .SH MODES
+.TP
+\fB\-\-user\fR
+Run the standard network summary directly
 .TP
 \fB\-t\fR, \fB\-\-tech\fR
 Technician mode \- full technical report with deep diagnostics
@@ -108,7 +114,8 @@ nd300\-help(1)
 Print this message or the help of the given subcommand(s)
 .SH EXTRA
 EXAMPLES:
-  nd300              Run standard diagnostics
+  nd300              Choose User, Technician or Configure
+  nd300 \-\-user       Run standard diagnostics directly
   nd300 \-t           Open live technician diagnostics
   nd300 \-t \-\-plain   Print the grouped technician report
   nd300 config       Set account preferences
@@ -124,6 +131,6 @@ EXAMPLES:
 
 Run \*(Aqnd300 \-\-help\*(Aq for full details, or \*(Aqnd300 \-h\*(Aq for a summary.
 .SH VERSION
-v4.3.1
+v4.4.0
 .SH AUTHORS
 Emmett S <hey@emmetts.dev>
