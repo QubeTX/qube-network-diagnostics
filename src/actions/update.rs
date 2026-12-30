@@ -414,12 +414,24 @@ fn retired_update_filename(binary: &str, version: &str) -> String {
 // ─── Public entry point ──────────────────────────────────────────────────────
 
 pub async fn run(config: &Config) -> i32 {
+    run_named(config, "ND-300").await
+}
+
+/// SpeedQX updates the same installed pair, but identifies the command the user ran.
+pub async fn run_speedqx(config: &Config) -> i32 {
+    run_named(config, "SpeedQX").await
+}
+
+async fn run_named(config: &Config, product: &str) -> i32 {
     if config.format == OutputFormat::Json {
         return run_json(config).await;
     }
 
     println!();
-    println!("  {} Checking for updates...", color::cyan("*", config));
+    println!(
+        "  {} Checking for {product} updates...",
+        color::cyan("*", config)
+    );
 
     let latest = match fetch_latest_version().await {
         Ok(v) => v,
@@ -427,7 +439,7 @@ pub async fn run(config: &Config) -> i32 {
             println!(
                 "  {} {}",
                 color::red(fail_icon(config), config),
-                color::red(&format!("Failed to check for updates: {}", e), config),
+                color::red(&format!("{product} update check failed: {}", e), config),
             );
             return 2;
         }
@@ -440,7 +452,7 @@ pub async fn run(config: &Config) -> i32 {
             "  {} {}",
             color::green(success_icon(config), config),
             color::green(
-                &format!("Already on the latest version (v{})", current),
+                &format!("{product} is already on the latest version (v{})", current),
                 config
             ),
         );
@@ -461,7 +473,7 @@ pub async fn run(config: &Config) -> i32 {
             println!(
                 "  {} {}",
                 color::red(fail_icon(config), config),
-                color::red(&format!("Update stopped safely: {error}"), config)
+                color::red(&format!("{product} update stopped safely: {error}"), config)
             );
             println!("  Reinstall through the same method: {MANUAL_INSTALL_URL}");
             return 2;
@@ -484,7 +496,10 @@ pub async fn run(config: &Config) -> i32 {
             println!(
                 "  {} {}",
                 color::red(fail_icon(config), config),
-                color::red(&format!("Update preflight failed safely: {error}"), config)
+                color::red(
+                    &format!("{product} update preflight failed safely: {error}"),
+                    config
+                )
             );
             println!("  Reinstall through the same method: {MANUAL_INSTALL_URL}");
             return 2;
@@ -501,7 +516,7 @@ pub async fn run(config: &Config) -> i32 {
                 "  {} {}",
                 color::green(success_icon(config), config),
                 color::green(
-                    &format!("Updated to v{} via {}", latest, used.label()),
+                    &format!("{product} updated to v{} via {}", latest, used.label()),
                     config
                 ),
             );
@@ -512,7 +527,10 @@ pub async fn run(config: &Config) -> i32 {
             println!(
                 "  {} {}",
                 color::red(fail_icon(config), config),
-                color::red("Update failed. Strategies attempted:", config),
+                color::red(
+                    &format!("{product} update failed. Strategies attempted:"),
+                    config
+                ),
             );
             for record in &failure.attempts {
                 let kind = match record.kind {

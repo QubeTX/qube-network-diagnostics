@@ -13,6 +13,7 @@
 ## To-Do
 
 ## Active
+- [ ] **Identify the network tool at each end of a terminal update** (owner Codex) #f73536
 
 - [ ] **Preserve the registered Corporate MSI upgrade folder** - reproduce the 3.4.0 report and verify older updaters, release and workstation (owner codex) #msifolder
 

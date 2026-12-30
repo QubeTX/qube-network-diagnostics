@@ -5,6 +5,7 @@ use nd_300::speedtest::{
     engine_v6::run_detailed, measurement_v6::profile, plan_v6::Job, Phase, ProviderSet,
     SpeedTestConfig,
 };
+use std::io::IsTerminal;
 use std::sync::Mutex;
 
 /// A recheck changes the number of remaining jobs. Show the real pass and role
@@ -107,27 +108,16 @@ async fn main() {
     #[cfg(windows)]
     enable_utf8_console();
 
-    // Subcommand form takes precedence over the legacy --update flag.
-    if let Some(cmd) = cli.command.clone() {
-        match cmd {
-            SpeedQXCommand::Update => {
-                let mut config = nd_300::config::Config::new().with_colors(!cli.no_color);
-                if cli.json {
-                    config = config.with_json();
-                }
-                let exit_code = nd_300::actions::update::run(&config).await;
-                std::process::exit(exit_code);
-            }
+    if matches!(cli.command, Some(SpeedQXCommand::Update)) || cli.update {
+        let mut config = nd_300::config::Config::new()
+            .with_colors(!cli.no_color && std::io::stdout().is_terminal());
+        if cli.ascii {
+            config = config.with_ascii();
         }
-    }
-
-    // Legacy flag form: `speedqx --update`.
-    if cli.update {
-        let mut config = nd_300::config::Config::new().with_colors(!cli.no_color);
         if cli.json {
             config = config.with_json();
         }
-        let exit_code = nd_300::actions::update::run(&config).await;
+        let exit_code = nd_300::actions::update::run_speedqx(&config).await;
         std::process::exit(exit_code);
     }
 
