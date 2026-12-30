@@ -13,7 +13,6 @@
 ## To-Do
 
 ## Active
-- [ ] **Publish the ND-300 release with SpeedQX 6.2 and verify the installers and download page** (owner Codex) #3c9d96
 
 - [ ] **Preserve the registered Corporate MSI upgrade folder** - reproduce the 3.4.0 report and verify older updaters, release and workstation (owner codex) #msifolder
 
@@ -25,6 +24,7 @@
   - [x] Record evidence and justified conclusions without claiming unproven comparative accuracy
 
 ## Done
+- [x] **Publish the ND-300 release with SpeedQX 6.2 and verify the installers and download page** (owner Codex) #3c9d96
 - [x] **Compare ND-300 speed measurements with SpeedQX 6.2 and bring validated improvements to both native commands** (owner Codex) #414cb4
 - [x] **Keep task tracking in the background until the board is requested** (owner Codex) #bcf10c
 - [x] **Speed up Windows and Linux technician checks** - shipped 4.2.2 and verified the Global MSI upgrade (owner codex) (done 2026-12-13) #perf421
