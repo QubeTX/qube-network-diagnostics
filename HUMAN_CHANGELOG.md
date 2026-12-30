@@ -7,6 +7,21 @@ For the technical version with versions, file paths, and PR links, see [CHANGELO
 ---
 
 
+## December 29, 2026 — More reliable speed tests
+
+**Improved**
+
+- Quick checks both networks again when their speeds disagree, as time and data allow. It flags results that still need verification.
+- A slow start or an unusually fast first reading can be corrected when later checks agree. A speed must repeat across separate transfers before it counts as repeatable. Deep tests compare more routes.
+- The live display shows which pass is running and smooths brief bursts. The report shows how each network contributed and how much response times changed during the test.
+
+**Fixed**
+
+- Uploads now have time to receive confirmation at the data limit. Interrupted transfers and outdated replies no longer count as successful checks. The test also limits the information it downloads when finding servers and respects requests to pause.
+- Deep tests have time to finish. Data limits now display consistently, and the report explains when a limit prevented a reading.
+
+---
+
 ## December 13, 2026 — Desktop downloads
 
 **Fixed**

@@ -13,6 +13,7 @@
 ## To-Do
 
 ## Active
+- [ ] **Publish the ND-300 release with SpeedQX 6.2 and verify the installers and download page** (owner Codex) #3c9d96
 
 - [ ] **Preserve the registered Corporate MSI upgrade folder** - reproduce the 3.4.0 report and verify older updaters, release and workstation (owner codex) #msifolder
 
