@@ -12,9 +12,12 @@ use crate::speedtest::TestDuration;
     about = "ND-300 Network Diagnostic - QubeTX Developer Tools",
     long_about = "ND-300 Network Diagnostic - QubeTX Developer Tools\n\n\
         Cross-platform network diagnostics with 25+ concurrent checks,\n\
-        multi-stage network repair, and DNS configuration management.",
+        multi-stage network repair, and DNS configuration management.\n\n\
+        With no arguments in a terminal, choose User, Technician or Configure.\n\
+        Flags, subcommands and redirected runs skip the startup menu.",
     after_long_help = "EXAMPLES:\n\
-        \x20 nd300              Run standard diagnostics\n\
+        \x20 nd300              Choose User, Technician or Configure\n\
+        \x20 nd300 --user       Run standard diagnostics directly\n\
         \x20 nd300 -t           Open live technician diagnostics\n\
         \x20 nd300 -t --plain   Print the grouped technician report\n\
         \x20 nd300 config       Set account preferences\n\
@@ -39,6 +42,10 @@ pub struct Nd300Cli {
     /// Allow M-Lab tests: M-Lab publishes measurement results and your IP address
     #[arg(long, help_heading = "Speed Test", global = true)]
     pub accept_mlab: bool,
+    /// Run the standard network summary directly
+    #[arg(long, help_heading = "Modes", conflicts_with = "tech")]
+    pub user: bool,
+
     /// Technician mode - full technical report with deep diagnostics
     #[arg(
         short = 't',
@@ -318,11 +325,11 @@ pub enum InstallMaintenanceAction {
     version,
     disable_version_flag = true,
     about = "SpeedQX Internet Speed Test - QubeTX Developer Tools",
-    long_about = "SpeedQX Internet Speed Test - QubeTX Developer Tools\n\nSustained application throughput on this device and path (Methodology v6.2). Quick is the default, capped at 90 seconds. --deep repeats the primary measurement and adds supplementary sources within ten minutes. Quick measures Cloudflare plus Clouvider or consenting M-Lab MSAK. Disagreements over 20% trigger rechecks of both networks. Deep adds download routes and can check NDT7 separately. M-Lab requires --accept-mlab because it publishes measurement results and IP addresses.",
-    after_long_help = "EXAMPLES:\n  speedqx                          Quick test\n  speedqx --accept-mlab            Quick with M-Lab\n  speedqx --deep --accept-mlab     Deep, ten-minute cap\n  speedqx --max-bytes 1000000000   Limit synthetic payload to 1 GB\n  speedqx --json                  Machine-readable results and raw traces\n  speedqx update                  Update both CLI tools\n\n--fast remains a Quick alias. Legacy duration and latency-count flags parse for compatibility; v6.2 schedules are fixed. Ctrl-C preserves valid partial results. Payload budgets exclude protocol overhead and may have in-flight WebSocket overshoot."
+    long_about = "SpeedQX Internet Speed Test - QubeTX Developer Tools\n\nSustained application throughput on this device and path (Methodology v6.2). Open speedqx in a terminal to choose Quick, Deep or Configure. Direct and noninteractive runs default to Quick, capped at 90 seconds. --deep repeats the primary measurement and adds supplementary sources within ten minutes. Quick measures Cloudflare plus Clouvider or consenting M-Lab MSAK. Disagreements over 20% trigger rechecks of both networks. Deep adds download routes and can check NDT7 separately. M-Lab publishes measurement results and IP addresses. Configure saves permission only for menu runs. Use --accept-mlab to allow M-Lab for a single direct run.",
+    after_long_help = "EXAMPLES:\n  speedqx                          Choose Quick, Deep or Configure\n  speedqx config                   Manage M-Lab permission without testing\n  speedqx --quick                  Run Quick immediately\n  speedqx --accept-mlab            Quick with M-Lab\n  speedqx --deep --accept-mlab     Deep, ten-minute cap\n  speedqx --max-bytes 1000000000   Limit synthetic payload to 1 GB\n  speedqx --json                  Machine-readable results and raw traces\n  speedqx update                  Update both CLI tools\n\n--fast remains a Quick alias. Legacy duration and latency-count flags parse for compatibility; v6.2 schedules are fixed. Ctrl-C preserves valid partial results. Payload budgets exclude protocol overhead and may have in-flight WebSocket overshoot."
 )]
 pub struct SpeedQXCli {
-    /// Deep measurement (ten-minute cap; Quick is the default)
+    /// Start Deep immediately (ten-minute cap)
     #[arg(long, conflicts_with = "fast")]
     pub deep: bool,
     /// Synthetic payload budget in bytes (default: Quick 5 GB, Deep 20 GB)
@@ -365,8 +372,8 @@ pub struct SpeedQXCli {
     #[arg(long, default_value = "20", help_heading = "Speed Test")]
     pub latency_probes: u32,
 
-    /// Alias for Quick, the default 90-second profile
-    #[arg(long = "fast", help_heading = "Speed Test")]
+    /// Start Quick immediately (90-second cap)
+    #[arg(long = "quick", visible_alias = "fast", help_heading = "Speed Test")]
     pub fast: bool,
 
     /// Skip the M-Lab MSAK multi-stream provider
@@ -394,6 +401,8 @@ pub struct SpeedQXCli {
 /// form is preferred, legacy `--update` flag is kept so existing scripts work.
 #[derive(Subcommand, Debug, Clone)]
 pub enum SpeedQXCommand {
+    /// Configure M-Lab permission for menu tests without starting a test.
+    Config,
     /// Check for updates and install the latest release.
     Update,
 }

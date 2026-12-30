@@ -1,5 +1,6 @@
-use clap::Parser;
+use clap::{parser::ValueSource, ArgMatches, Command, CommandFactory, FromArgMatches};
 use nd_300::cli::{SpeedQXCli, SpeedQXCommand};
+use nd_300::settings::speedqx::{self, Outcome};
 use nd_300::speedtest::display::{render_results, SpeedQXDisplay};
 use nd_300::speedtest::{
     engine_v6::run_detailed, measurement_v6::profile, plan_v6::Job, Phase, ProviderSet,
@@ -101,14 +102,33 @@ impl DisplayState {
     }
 }
 
+// Distinguish explicit test flags from their clap defaults, even when the
+// user supplies a legacy option with exactly its default value.
+fn show_launcher(command: &Command, args: &ArgMatches, terminal: bool) -> bool {
+    terminal
+        && args.subcommand_name().is_none()
+        && command.get_arguments().all(|arg| {
+            let id = arg.get_id().as_str();
+            matches!(id, "ascii" | "no_color")
+                || args.value_source(id) != Some(ValueSource::CommandLine)
+        })
+}
+
 #[tokio::main]
 async fn main() {
-    let cli = SpeedQXCli::parse();
+    let mut parser = SpeedQXCli::command();
+    let mut args = parser.get_matches_mut();
+    let terminal = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    let launch = show_launcher(&parser, &args, terminal);
+    let mut cli = SpeedQXCli::from_arg_matches_mut(&mut args).unwrap_or_else(|e| e.exit());
 
     #[cfg(windows)]
     enable_utf8_console();
 
-    if matches!(cli.command, Some(SpeedQXCommand::Update)) || cli.update {
+    let command = cli
+        .command
+        .or_else(|| cli.update.then_some(SpeedQXCommand::Update));
+    if matches!(command, Some(SpeedQXCommand::Update)) {
         let mut config = nd_300::config::Config::new()
             .with_colors(!cli.no_color && std::io::stdout().is_terminal());
         if cli.ascii {
@@ -121,8 +141,38 @@ async fn main() {
         std::process::exit(exit_code);
     }
 
+    // Direct tests, pipes and JSON never prompt or inherit menu permission.
+    let configure = matches!(command, Some(SpeedQXCommand::Config));
+    let use_colors = !cli.no_color && std::env::var_os("NO_COLOR").is_none();
+    if configure || launch {
+        if cli.json {
+            eprintln!("speedqx config requires interactive text output");
+            std::process::exit(2);
+        }
+        match speedqx::run(configure, use_colors) {
+            Ok(Outcome::Test { deep, mlab_consent }) => {
+                cli.deep = deep;
+                cli.accept_mlab = mlab_consent;
+            }
+            Ok(Outcome::Saved(allowed)) => {
+                println!(
+                    "  M-Lab is {} for SpeedQX menu tests.",
+                    if allowed { "on" } else { "off" }
+                );
+                return;
+            }
+            Ok(Outcome::Quit) => return,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                std::process::exit(130)
+            }
+            Err(error) => {
+                eprintln!("SpeedQX menu: {error}");
+                std::process::exit(1);
+            }
+        }
+    }
+
     let use_ascii = cli.ascii;
-    let use_colors = !cli.no_color;
     let json_mode = cli.json;
     let fast = !cli.deep;
 
@@ -219,6 +269,37 @@ fn enable_utf8_console() {
     if std::io::stdout().is_terminal() {
         unsafe {
             winapi::um::wincon::SetConsoleOutputCP(65001);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_interactive_runs_without_test_options_open_the_launcher() {
+        for (args, menu) in [
+            ("", true),
+            ("--ascii --no-color", true),
+            ("--quick", false),
+            ("--fast", false),
+            ("--deep", false),
+            ("--accept-mlab", false),
+            ("--json", false),
+            ("--max-bytes 1000000000", false),
+            ("--duration 30", false),
+            ("--skip-msak", false),
+            ("--update", false),
+            ("update --json", false),
+            ("config", false),
+        ] {
+            let mut parser = SpeedQXCli::command();
+            let matches = parser
+                .try_get_matches_from_mut(std::iter::once("speedqx").chain(args.split_whitespace()))
+                .unwrap();
+            assert_eq!(show_launcher(&parser, &matches, true), menu, "{args}");
+            assert!(!show_launcher(&parser, &matches, false));
         }
     }
 }

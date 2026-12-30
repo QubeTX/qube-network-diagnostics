@@ -13,6 +13,7 @@
 ## To-Do
 
 ## Active
+- [ ] **Add the ND-300 startup menu and ship both terminal menus** (owner Codex) #72bc61
 
 - [ ] **Preserve the registered Corporate MSI upgrade folder** - reproduce the 3.4.0 report and verify older updaters, release and workstation (owner codex) #msifolder
 
@@ -24,6 +25,7 @@
   - [x] Record evidence and justified conclusions without claiming unproven comparative accuracy
 
 ## Done
+- [x] **Choose Quick or Deep and manage M-Lab permission when opening SpeedQX** (owner Codex) #9138e3
 - [x] **Identify the network tool at each end of a terminal update** (owner Codex) #f73536
 - [x] **Publish the ND-300 release with SpeedQX 6.2 and verify the installers and download page** (owner Codex) #3c9d96
 - [x] **Compare ND-300 speed measurements with SpeedQX 6.2 and bring validated improvements to both native commands** (owner Codex) #414cb4

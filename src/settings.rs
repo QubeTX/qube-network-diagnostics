@@ -23,6 +23,9 @@ use crate::render::workspace::{
     wrap_text,
 };
 
+mod launcher;
+pub mod speedqx;
+
 const MAX_SETTINGS_BYTES: u64 = 16 * 1024;
 const SETTINGS_VERSION: u8 = 1;
 
@@ -36,10 +39,10 @@ pub struct Preferences {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Stored {
+struct Stored<P> {
     version: u8,
     #[serde(flatten)]
-    preferences: Preferences,
+    preferences: P,
 }
 
 /// Resolve the current account's settings. Under sudo, the validated invoking
@@ -72,9 +75,13 @@ pub fn load() -> io::Result<Preferences> {
 }
 
 fn read(path: &Path) -> io::Result<Preferences> {
+    read_settings(path)
+}
+
+fn read_settings<P: serde::de::DeserializeOwned + Default>(path: &Path) -> io::Result<P> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Preferences::default()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(P::default()),
         Err(error) => return Err(error),
     };
     if !metadata.is_file() || metadata.len() > MAX_SETTINGS_BYTES {
@@ -121,7 +128,7 @@ fn read(path: &Path) -> io::Result<Preferences> {
             "Settings exceed 16 KiB",
         ));
     }
-    let stored: Stored = serde_json::from_slice(&bytes)
+    let stored: Stored<P> = serde_json::from_slice(&bytes)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     if stored.version != SETTINGS_VERSION {
         return Err(io::Error::new(
@@ -136,7 +143,7 @@ fn save(preferences: Preferences) -> io::Result<()> {
     write(&path()?, preferences)
 }
 
-fn write(path: &Path, preferences: Preferences) -> io::Result<()> {
+fn write(path: &Path, preferences: impl Serialize) -> io::Result<()> {
     let bytes = serde_json::to_vec_pretty(&Stored {
         version: SETTINGS_VERSION,
         preferences,
@@ -229,6 +236,7 @@ impl Field {
 enum Action {
     None,
     Save(Preferences),
+    Back,
     Quit,
     Interrupt,
 }
@@ -240,6 +248,7 @@ struct Menu {
     choice: usize,
     notice: String,
     list: ListState,
+    nested: bool,
 }
 
 impl Menu {
@@ -251,6 +260,7 @@ impl Menu {
             choice: 0,
             notice,
             list: ListState::default(),
+            nested: false,
         }
     }
     fn title(&self) -> &'static str {
@@ -343,11 +353,12 @@ impl Menu {
         };
         let last = if self.chooser { 1 } else { FIELDS.len() };
         match key.code {
-            KeyCode::Char('q') => return Action::Quit,
+            KeyCode::Char('q' | 'Q') => return Action::Quit,
             KeyCode::Esc if self.chooser => {
                 self.chooser = false;
                 self.notice.clear();
             }
+            KeyCode::Esc if self.nested => return Action::Back,
             KeyCode::Esc => return Action::Quit,
             KeyCode::Up | KeyCode::Char('k') => *selected = selected.saturating_sub(1),
             KeyCode::Down | KeyCode::Char('j') => *selected = (*selected + 1).min(last),
@@ -375,7 +386,81 @@ impl Menu {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportMode {
+    User,
+    Technician,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Start {
+    Report(ReportMode),
+    Configure,
+}
+
+fn start_page(preferences: Preferences) -> launcher::Page<Start> {
+    launcher::Page {
+        brand: "ND-300",
+        title: "Network diagnostics",
+        rows: vec![
+            (
+                "User",
+                "Network summary".into(),
+                Start::Report(ReportMode::User),
+            ),
+            (
+                "Technician",
+                if preferences.plain {
+                    "Detailed report"
+                } else {
+                    "Live diagnostics"
+                }
+                .into(),
+                Start::Report(ReportMode::Technician),
+            ),
+            ("Configure", "Terminal settings".into(), Start::Configure),
+        ],
+        info: if preferences.skip_speed {
+            "Speed test skipped. Change this in Configure."
+        } else {
+            "Quick speed test included. Skip it in Configure."
+        },
+        back: None,
+    }
+}
+
+/// Only bare interactive invocations come here. Drop the terminal session
+/// before opening settings or entering the technician workspace.
+pub fn start() -> io::Result<Option<(ReportMode, Preferences)>> {
+    let mut selected = 0;
+    loop {
+        let prefs = report_preferences();
+        let choice = launcher::Launcher::new(!prefs.no_color).pick(start_page(prefs), selected)?;
+        match choice {
+            Some(Start::Report(mode)) => return Ok(Some((mode, prefs))),
+            Some(Start::Configure) => {
+                if editor(true)? == Action::Quit {
+                    return Ok(None);
+                }
+                selected = 2;
+            }
+            None => return Ok(None),
+        }
+    }
+}
+
+pub fn report_preferences() -> Preferences {
+    load().unwrap_or_else(|error| {
+        eprintln!("Settings unavailable ({error}). Using factory defaults.");
+        Preferences::default()
+    })
+}
+
 pub fn run() -> io::Result<()> {
+    editor(false).map(|_| ())
+}
+
+fn editor(nested: bool) -> io::Result<Action> {
     if !interactive() {
         return Err(io::Error::new(
             io::ErrorKind::Unsupported,
@@ -387,6 +472,7 @@ pub fn run() -> io::Result<()> {
         Err(error) => (Preferences::default(), format!("Could not read saved settings: {error}. Showing factory defaults; choose a setting to save.")),
     };
     let mut menu = Menu::new(preferences, sanitize(&notice));
+    menu.nested = nested;
     if screen_supported() {
         match TerminalSession::enter() {
             Ok(mut screen) => loop {
@@ -395,6 +481,11 @@ pub fn run() -> io::Result<()> {
                         io::ErrorKind::Interrupted,
                         "Settings interrupted",
                     ));
+                }
+                let size = screen.terminal.size()?;
+                if menu.nested && (size.width < 50 || size.height < 14) {
+                    drop(screen);
+                    return plain(&mut menu);
                 }
                 screen.terminal.draw(|frame| draw(frame, &mut menu))?;
                 if !screen.active() {
@@ -406,7 +497,7 @@ pub fn run() -> io::Result<()> {
                 if event::poll(std::time::Duration::from_millis(100))? {
                     if let Event::Key(key) = event::read()? {
                         match menu.key(key) {
-                            Action::Quit => return Ok(()),
+                            action @ (Action::Quit | Action::Back) => return Ok(action),
                             Action::Interrupt => {
                                 return Err(io::Error::new(
                                     io::ErrorKind::Interrupted,
@@ -433,13 +524,20 @@ pub fn run() -> io::Result<()> {
     plain(&mut menu)
 }
 
-fn plain(menu: &mut Menu) -> io::Result<()> {
+fn plain(menu: &mut Menu) -> io::Result<Action> {
     loop {
         println!("\nND-300 / {}", menu.title());
         for (index, (label, value)) in menu.items().iter().enumerate() {
             println!("  {}. {}  {}", index + 1, label, value);
         }
-        println!("  0. {}", if menu.chooser { "Back" } else { "Exit" });
+        println!(
+            "  0. {}",
+            if menu.chooser || menu.nested {
+                "Back"
+            } else {
+                "Exit"
+            }
+        );
         if !menu.notice.is_empty() {
             println!("{}", sanitize(&menu.notice));
         }
@@ -447,11 +545,11 @@ fn plain(menu: &mut Menu) -> io::Result<()> {
         io::stdout().flush()?;
         let mut input = String::new();
         if io::stdin().read_line(&mut input)? == 0 {
-            return Ok(());
+            return Ok(Action::Quit);
         }
         let input = input.trim();
-        if matches!(input, "q" | "quit") {
-            return Ok(());
+        if matches!(input, "q" | "Q" | "quit") {
+            return Ok(Action::Quit);
         }
         if input == "0" {
             if menu.chooser {
@@ -459,7 +557,11 @@ fn plain(menu: &mut Menu) -> io::Result<()> {
                 menu.notice.clear();
                 continue;
             }
-            return Ok(());
+            return Ok(if menu.nested {
+                Action::Back
+            } else {
+                Action::Quit
+            });
         }
         let Ok(number) = input.parse::<usize>() else {
             menu.notice = "Enter one of the listed numbers.".into();
@@ -587,6 +689,8 @@ fn draw(frame: &mut Frame, menu: &mut Menu) {
             "Arrows  Enter  Esc"
         } else if menu.chooser {
             "Arrows Move   Enter Select   Esc Back"
+        } else if menu.nested {
+            "Enter Choose   Esc Back   Q Quit"
         } else {
             "Up/Down Move  Left/Right Cycle  Enter Choose  Esc Exit"
         };
@@ -604,6 +708,53 @@ mod tests {
 
     fn key(code: KeyCode) -> KeyEvent {
         KeyEvent::new(code, KeyModifiers::NONE)
+    }
+
+    #[test]
+    fn start_menu_lists_user_first_and_tracks_current_settings() {
+        for skip in [true, false] {
+            let page = start_page(Preferences {
+                plain: skip,
+                skip_speed: skip,
+                ..Default::default()
+            });
+            assert_eq!(page.rows[0].2, Start::Report(ReportMode::User));
+            for (keys, expected) in [
+                ("1", Some(Start::Report(ReportMode::User))),
+                ("2", Some(Start::Report(ReportMode::Technician))),
+                ("3", Some(Start::Configure)),
+                ("0", None),
+                ("q", None),
+                ("invalid", None),
+                ("", None),
+            ] {
+                let mut output = Vec::new();
+                assert_eq!(page.plain(keys.as_bytes(), &mut output).unwrap(), expected);
+                let text = String::from_utf8(output).unwrap();
+                assert!(text.contains(if skip {
+                    "Detailed report"
+                } else {
+                    "Live diagnostics"
+                }));
+                assert!(text.contains(if skip {
+                    "Speed test skipped"
+                } else {
+                    "Quick speed test"
+                }));
+                assert!(text.lines().all(|line| line.len() <= 32), "{text}");
+            }
+        }
+    }
+
+    #[test]
+    fn configure_returns_to_the_start_menu_only_on_back() {
+        let mut menu = Menu::new(Preferences::default(), String::new());
+        assert_eq!(menu.key(key(KeyCode::Esc)), Action::Quit);
+        menu.nested = true;
+        assert_eq!(menu.key(key(KeyCode::Enter)), Action::None);
+        assert_eq!(menu.key(key(KeyCode::Esc)), Action::None);
+        assert_eq!(menu.key(key(KeyCode::Esc)), Action::Back);
+        assert_eq!(menu.key(key(KeyCode::Char('q'))), Action::Quit);
     }
 
     #[test]

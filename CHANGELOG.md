@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.4.0] - 2026-12-30
+
+### Added
+
+- Let interactive `nd300` users choose User, Technician or Configure before scanning. Add `nd300 --user` for direct summaries. Keep explicit commands and redirects free of startup prompts.
+- Open a Quick, Deep and Configure menu for interactive SpeedQX runs. Show the profile limits and M-Lab status before measuring.
+- Add `speedqx config` for account-local opt-in and revocation and `--quick` for direct Quick runs. Preserve `--fast`, automation and per-run consent outside the menu.
+
 ## [4.3.1] - 2026-12-29
 
 ### Improved

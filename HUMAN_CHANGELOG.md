@@ -7,6 +7,14 @@ For the technical version with versions, file paths, and PR links, see [CHANGELO
 ---
 
 
+## December 30, 2026 — Choose how to start
+
+### Added
+
+- Press Enter for a network summary, open detailed technician checks or change settings before you scan.
+- Choose a quick or in-depth speed test and see its time and data limits before starting.
+- Decide whether to share your IP address and test results with M-Lab. You can change your mind in Configure at any time.
+
 ## December 29, 2026 — Clearer updates
 
 ### Improved

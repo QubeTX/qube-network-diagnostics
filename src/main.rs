@@ -7,7 +7,7 @@ use std::io::IsTerminal;
 
 #[tokio::main]
 async fn main() {
-    let cli = Nd300Cli::parse();
+    let mut cli = Nd300Cli::parse();
 
     #[cfg(windows)]
     enable_utf8_console();
@@ -16,11 +16,23 @@ async fn main() {
     let report = cli.command.is_none()
         && !(cli.dns || cli.fix || cli.clear_dns || cli.update || cli.uninstall);
     let interactive_report = interactive && report && !cli.json;
-    let prefs = if interactive_report {
-        nd_300::settings::load().unwrap_or_else(|error| {
-            eprintln!("Settings unavailable ({error}). Using factory defaults.");
-            Default::default()
-        })
+    let prefs = if interactive_report && std::env::args_os().len() == 1 {
+        match nd_300::settings::start() {
+            Ok(Some((mode, prefs))) => {
+                cli.tech = mode == nd_300::settings::ReportMode::Technician;
+                prefs
+            }
+            Ok(None) => return,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                std::process::exit(130)
+            }
+            Err(error) => {
+                eprintln!("ND-300 menu: {error}");
+                std::process::exit(1);
+            }
+        }
+    } else if interactive_report {
+        nd_300::settings::report_preferences()
     } else {
         Default::default()
     };
@@ -243,6 +255,16 @@ fn enable_utf8_console() {
 mod tests {
     use super::*;
     use nd_300::diagnostics::DiagnosticResult;
+
+    #[test]
+    fn explicit_modes_are_mutually_exclusive() {
+        let user = Nd300Cli::try_parse_from(["nd300", "--user", "--fast"]).unwrap();
+        assert!(user.user && !user.tech && user.fast);
+        for flag in ["-t", "--tech", "--technician"] {
+            assert!(Nd300Cli::try_parse_from(["nd300", flag]).unwrap().tech);
+            assert!(Nd300Cli::try_parse_from(["nd300", "--user", flag]).is_err());
+        }
+    }
 
     fn all_ok_results() -> DiagnosticResults {
         DiagnosticResults {

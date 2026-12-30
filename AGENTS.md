@@ -130,6 +130,10 @@ Technician reports use the live Ratatui workspace on interactive terminals. The 
 
 ### Dual-Binary Design
 
+The two startup menus share input and rendering in `src/settings/launcher.rs`. Only bare `nd300` with terminal input and output prompts for User (default), Technician or Configure. Release the terminal before entering settings or diagnostics. Reload account preferences when returning. Explicit arguments (including `--user` and `-t`) and redirected runs skip the launcher.
+
+Interactive `speedqx` and `speedqx config` use `src/settings/speedqx.rs`. Only tests started from the launcher can use saved M-Lab permission in the account’s `nd300/speedqx.json`. Test flags, JSON, redirected runs and ND-300 use explicit per-run consent. Keep menu time and data limits tied to the measurement contract.
+
 Both `nd300` and `speedqx` use the shared `speedtest` module. CLI definitions live in `src/cli.rs` (not in the binary files). The speedqx binary (`src/bin/speedqx.rs`) has its own progress display via `DisplayState` + `SpeedQXDisplay`, tracking phases (CfLatency → CfDownload → CfUpload → Ndt7Discovery → Ndt7Download → Ndt7Upload → Computing).
 
 ### Cross-Platform Build Targets
