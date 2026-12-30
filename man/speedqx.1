@@ -1,6 +1,6 @@
 .ie \n(.g .ds Aq \(aq
 .el .ds Aq '
-.TH speedqx 1  "speedqx 4.2.2"
+.TH speedqx 1  "speedqx 4.3.0"
 .SH NAME
 speedqx \- SpeedQX Internet Speed Test \- QubeTX Developer Tools
 .SH SYNOPSIS
@@ -8,11 +8,11 @@ speedqx \- SpeedQX Internet Speed Test \- QubeTX Developer Tools
 .SH DESCRIPTION
 SpeedQX Internet Speed Test \- QubeTX Developer Tools
 .PP
-Sustained application throughput on this device and path (Methodology v5). Quick is the default, capped at 90 seconds. \-\-deep repeats the primary measurement and adds supplementary sources within five minutes. Cloudflare and M\-Lab MSAK each get one primary vote; NDT7 is a separate single\-stream comparison. M\-Lab requires \-\-accept\-mlab because it publishes measurement results and IP addresses.
+Sustained application throughput on this device and path (Methodology v6.2). Quick is the default, capped at 90 seconds. \-\-deep repeats the primary measurement and adds supplementary sources within ten minutes. Quick measures Cloudflare plus Clouvider or consenting M\-Lab MSAK. Disagreements over 20% trigger rechecks of both networks. Deep adds download routes and can check NDT7 separately. M\-Lab requires \-\-accept\-mlab because it publishes measurement results and IP addresses.
 .SH OPTIONS
 .TP
 \fB\-\-deep\fR
-Deep measurement (five\-minute cap; Quick is the default)
+Deep measurement (ten\-minute cap; Quick is the default)
 .TP
 \fB\-\-max\-bytes\fR \fI<MAX_BYTES>\fR
 Synthetic payload budget in bytes (default: Quick 5 GB, Deep 20 GB)
@@ -38,13 +38,13 @@ Disable colored output
 .SH "SPEED TEST"
 .TP
 \fB\-\-duration\fR \fI<DURATION>\fR [default: 30]
-Legacy duration alias; v5 uses bounded Quick/Deep schedules
+Legacy duration alias; v6.2 uses bounded Quick/Deep schedules
 .TP
 \fB\-\-fastcom\-duration\fR \fI<FASTCOM_DURATION>\fR [default: auto]
-Legacy fast.com duration alias; v5 uses a bounded supplementary schedule
+Legacy fast.com duration alias; v6.2 uses a bounded supplementary schedule
 .TP
 \fB\-\-latency\-probes\fR \fI<LATENCY_PROBES>\fR [default: 20]
-Legacy probe\-count alias; v5 uses 12 idle probes
+Legacy probe\-count alias; v6.2 targets 20 Quick or 40 Deep replies per reference
 .TP
 \fB\-\-fast\fR
 Alias for Quick, the default 90\-second profile
@@ -53,7 +53,7 @@ Alias for Quick, the default 90\-second profile
 Skip the M\-Lab MSAK multi\-stream provider
 .TP
 \fB\-\-skip\-apple\fR
-Legacy alias; Apple networkQuality is outside the common v5 profile
+Legacy alias; Apple networkQuality is outside the common v6.2 profile
 .SH ACTIONS
 .TP
 \fB\-\-update\fR
@@ -68,14 +68,14 @@ Print this message or the help of the given subcommand(s)
 .SH EXTRA
 EXAMPLES:
   speedqx                          Quick test
-  speedqx \-\-accept\-mlab            Quick with both primary networks
-  speedqx \-\-deep \-\-accept\-mlab     Deep, five\-minute cap
-  speedqx \-\-max\-bytes 250000000    Limit synthetic payload to 250 MB
+  speedqx \-\-accept\-mlab            Quick with M\-Lab
+  speedqx \-\-deep \-\-accept\-mlab     Deep, ten\-minute cap
+  speedqx \-\-max\-bytes 1000000000   Limit synthetic payload to 1 GB
   speedqx \-\-json                  Machine\-readable results and raw traces
   speedqx update                  Update both CLI tools
 
-\-\-fast remains a Quick alias. Legacy duration and latency\-count flags parse for compatibility; v5 schedules are fixed. Ctrl\-C preserves valid partial results. Payload budgets exclude protocol overhead and may have in\-flight WebSocket overshoot.
+\-\-fast remains a Quick alias. Legacy duration and latency\-count flags parse for compatibility; v6.2 schedules are fixed. Ctrl\-C preserves valid partial results. Payload budgets exclude protocol overhead and may have in\-flight WebSocket overshoot.
 .SH VERSION
-v4.2.2
+v4.3.0
 .SH AUTHORS
 Emmett S <hey@emmetts.dev>

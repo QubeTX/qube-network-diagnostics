@@ -41,3 +41,16 @@ jobs:
         working-directory: canonical-speedqx
         env:
           SPEEDQX_REPLAY: ${{ github.workspace }}/target/debug/examples/v5-replay
+      - uses: actions/checkout@v4
+        with:
+          repository: QubeTX/speedtest
+          ref: edbe02d5e809f52e53f20f621fb5d5f475f53f15
+          path: canonical-v6
+          persist-credentials: false
+      - run: npm ci --ignore-scripts
+        working-directory: canonical-v6
+      - run: cargo build --locked --example v6-replay
+      - name: Compare Quick and Deep scoring, latency and scheduling with SpeedQX 6.2
+        run: node scripts/compare-v6.mjs
+        env:
+          SPEEDQX_CANONICAL: canonical-v6

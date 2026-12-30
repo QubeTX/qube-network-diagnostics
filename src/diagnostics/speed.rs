@@ -26,7 +26,7 @@ pub(super) async fn check_with_progress(
         } else {
             speedtest::ProviderSet::Fast
         },
-        // The shared v5 profile selects primary and supporting sources.
+        // The shared profile owns discovery, pass selection and verification.
         msak_enabled: true,
         apple_enabled: false,
         use_colors: config.use_colors,
@@ -43,10 +43,10 @@ pub(super) async fn check_with_progress(
     };
     let pb_clone = pb.clone();
 
-    let result = speedtest::run(
+    let result = speedtest::engine_v6::run_detailed(
         st_config,
-        move |phase, progress| {
-            update_progress(&pb_clone, phase, progress);
+        move |phase, progress, job, live| {
+            update_progress(&pb_clone, phase, progress, job, live);
         },
         None,
     )
@@ -54,11 +54,12 @@ pub(super) async fn check_with_progress(
 
     pb.finish_and_clear();
 
-    // Convert to DiagnosticResult
-    let summary = format_speed_summary(&result);
-    let status = determine_speed_status(&result);
+    (as_diagnostic(&result), Some(result))
+}
 
-    let diag = match status {
+fn as_diagnostic(result: &SpeedTestResult) -> DiagnosticResult {
+    let summary = format_speed_summary(result);
+    match determine_speed_status(result) {
         SpeedStatus::Good => DiagnosticResult::ok("Speed", summary),
         SpeedStatus::Warning(note) => {
             DiagnosticResult::warn("Speed", format!("{}\n{}", summary, note))
@@ -71,11 +72,24 @@ pub(super) async fn check_with_progress(
         // 0.00 Mbps aggregate. The standalone summary intentionally omits the
         // "0.00 Mbps down / up" line since nothing was actually measured.
         SpeedStatus::Failed => {
-            DiagnosticResult::fail("Speed", "Speed test failed — no provider returned a result")
+            let message = match result.measurement.as_ref().map(|m| m.stop_reason.as_str()) {
+                Some("byte-limit") => {
+                    "The data limit was reached before either direction could be measured"
+                }
+                Some("time-limit") => {
+                    "The time limit was reached before either direction could be measured"
+                }
+                Some("cancelled") => {
+                    "Speed test cancelled before either direction could be measured"
+                }
+                Some("network-change") => {
+                    "The network changed before either direction could be measured"
+                }
+                _ => "Speed test failed — no provider returned a usable speed",
+            };
+            DiagnosticResult::fail("Speed", message)
         }
-    };
-
-    (diag, Some(result))
+    }
 }
 
 fn create_progress_bar(config: &Config) -> ProgressBar {
@@ -95,7 +109,13 @@ fn create_progress_bar(config: &Config) -> ProgressBar {
     pb
 }
 
-fn update_progress(pb: &ProgressBar, phase: Phase, progress: f64) {
+fn update_progress(
+    pb: &ProgressBar,
+    phase: Phase,
+    progress: f64,
+    job: Option<&speedtest::plan_v6::Job>,
+    live: Option<f64>,
+) {
     // This percentage belongs to the current phase. A repeated Deep source
     // must not pretend the whole run is 99% complete or move a global ETA backward.
     let msg = match phase {
@@ -122,32 +142,31 @@ fn update_progress(pb: &ProgressBar, phase: Phase, progress: f64) {
         Phase::Computing => "Computing result",
     };
     pb.set_position((progress.clamp(0.0, 1.0) * 100.0) as u64);
-    pb.set_message(msg);
+    if let Some(job) = job {
+        pb.set_message(job.progress_label(msg, live));
+    } else {
+        pb.set_message(msg);
+    }
 }
 
 fn format_speed_summary(result: &SpeedTestResult) -> String {
     if let Some(m) = &result.measurement {
         let format = |v: Option<f64>| {
-            v.map(speedtest::format_mbps)
+            v.map(|rate| format!("{rate:.2} Mbps"))
                 .unwrap_or_else(|| "unavailable".into())
         };
         let mut summary = format!(
-            "{} down / {} up (sustained; {})",
+            "{} down / {} up (sustained, {})",
             format(m.download.sustained_mbps),
             format(m.upload.sustained_mbps),
             m.stop_reason
         );
-        if let Some(latency) = &result.http_latency {
-            if let Some(idle) = speedtest::LatencyStats::from_rtts(&latency.idle) {
-                for (name, values) in [("Download", &latency.download), ("Upload", &latency.upload)]
-                {
-                    if let Some(loaded) = speedtest::LatencyStats::from_rtts(values) {
-                        summary.push_str(&format!(
-                            "\n{name} HTTP delay: {:+.1} ms vs idle",
-                            loaded.p50 - idle.p50
-                        ));
-                    }
-                }
+        for (name, loaded) in [
+            ("Download", &m.latency.download),
+            ("Upload", &m.latency.upload),
+        ] {
+            if let Some(delta) = loaded.delta {
+                summary.push_str(&format!("\n{name} HTTP delay: {delta:+.1} ms vs idle"));
             }
         }
         return summary;
@@ -179,6 +198,16 @@ fn determine_speed_status(result: &SpeedTestResult) -> SpeedStatus {
             return SpeedStatus::Warning(
                 "Partial measurement: one direction is unavailable".into(),
             );
+        }
+        let unresolved: Vec<_> = [("download", &m.download), ("upload", &m.upload)]
+            .into_iter()
+            .filter_map(|(name, dir)| (dir.qualification == "provisional").then_some(name))
+            .collect();
+        if !unresolved.is_empty() {
+            return SpeedStatus::Warning(format!(
+                "Provisional {}. At least one network lacked a matching recheck.",
+                unresolved.join(" and ")
+            ));
         }
         if m.stop_reason != "complete" {
             return SpeedStatus::Warning(format!("Run ended: {}", m.stop_reason));
@@ -347,15 +376,22 @@ mod tests {
         let status = determine_speed_status(&res);
         assert!(matches!(status, SpeedStatus::Failed));
 
-        // Mirror the mapping in `check()` for the Failed branch.
-        let diag = match status {
-            SpeedStatus::Failed => {
-                DiagnosticResult::fail("Speed", "Speed test failed — no provider returned a result")
-            }
-            _ => unreachable!("constructed an all-errored result"),
-        };
+        let diag = as_diagnostic(&res);
         assert_eq!(diag.status, DiagnosticStatus::Fail);
         assert!(!diag.summary.contains("0.00"));
+    }
+
+    #[tokio::test]
+    async fn insufficient_budget_is_explained_in_the_diagnostic() {
+        let mut config = Config::new();
+        config.speed_max_bytes = Some(1);
+        let (diag, result) = check_with_progress(&config, false).await;
+        assert_eq!(diag.status, DiagnosticStatus::Fail);
+        assert!(diag.summary.contains("data limit"));
+        assert_eq!(
+            result.unwrap().methodology_version,
+            speedtest::METHODOLOGY_VERSION
+        );
     }
 
     #[test]

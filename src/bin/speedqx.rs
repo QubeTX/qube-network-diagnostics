@@ -2,50 +2,24 @@ use clap::Parser;
 use nd_300::cli::{SpeedQXCli, SpeedQXCommand};
 use nd_300::speedtest::display::{render_results, SpeedQXDisplay};
 use nd_300::speedtest::{
-    format_mbps, Phase, ProviderCompleteCallback, ProviderSet, SpeedTestConfig,
+    engine_v6::run_detailed, measurement_v6::profile, plan_v6::Job, Phase, ProviderSet,
+    SpeedTestConfig,
 };
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
-/// Tracks which phase is currently active so the callback can manage
-/// transitions. Steps are a running counter (advanced on every new phase)
-/// rather than fixed indices, so the display adapts to any provider set
-/// (FAST / FULL / skip flags) and the variable per-provider phase counts.
+/// A recheck changes the number of remaining jobs. Show the real pass and role
+/// instead of guessing a total at startup.
 struct DisplayState {
     display: SpeedQXDisplay,
     current_phase: Option<Phase>,
     current_bar: Option<indicatif::ProgressBar>,
-    /// Running step counter (1-based), advanced when a new phase begins.
     current_step: u32,
-    total_steps: u32,
-    /// How many providers run this session (for the "Provider X/N" banner).
-    provider_count: u32,
-    /// 1-based index of the provider currently being displayed.
-    provider_index: u32,
-    current_provider: Option<&'static str>,
-    use_colors: bool,
-    use_ascii: bool,
-    json_mode: bool,
-}
-
-/// Human-facing provider name for a phase (drives the transition banner).
-fn provider_name_for_phase(phase: Phase) -> &'static str {
-    match phase {
-        Phase::CfLatency | Phase::CfDownload | Phase::CfUpload => "Cloudflare",
-        Phase::Ndt7Discovery | Phase::Ndt7Download | Phase::Ndt7Upload => "M-Lab NDT7",
-        Phase::MsakDiscovery | Phase::MsakDownload | Phase::MsakUpload => "M-Lab MSAK",
-        Phase::LsDiscovery | Phase::LsDownload | Phase::LsUpload => "LibreSpeed",
-        Phase::FcDiscovery | Phase::FcDownload | Phase::FcUpload => "fast.com (Netflix)",
-        Phase::CfyLatency | Phase::CfyDownload => "CacheFly",
-        Phase::VultrDiscovery | Phase::VultrLatency | Phase::VultrDownload => "Vultr",
-        Phase::AnqDiscovery | Phase::AnqDownload | Phase::AnqUpload => "Apple networkQuality",
-        Phase::Computing => "Computing",
-    }
 }
 
 impl DisplayState {
     fn label_for_phase(&self, phase: Phase) -> &'static str {
         match phase {
-            Phase::CfLatency => "Measuring latency (Cloudflare)",
+            Phase::CfLatency => "Measuring idle HTTP latency",
             Phase::CfDownload => "Download (Cloudflare)",
             Phase::CfUpload => "Upload (Cloudflare)",
             Phase::Ndt7Discovery => "Finding nearest M-Lab server",
@@ -92,94 +66,40 @@ impl DisplayState {
         )
     }
 
-    fn handle_phase(&mut self, phase: Phase, progress: f64) {
-        // Phase transition: finish the previous bar and open a new one.
+    fn handle_phase(&mut self, phase: Phase, progress: f64, job: Option<&Job>, live: Option<f64>) {
         if self.current_phase != Some(phase) {
-            // Don't re-enter a phase that was already finished (a spurious
-            // trailing progress >= 1.0 for a completed phase).
-            if self.current_bar.is_none() && self.current_phase.is_none() && progress >= 1.0 {
+            if let Some(bar) = self.current_bar.take() {
+                bar.finish_and_clear();
+            }
+            self.current_phase = Some(phase);
+            if phase == Phase::Computing {
                 return;
             }
-
-            self.finish_current();
-
-            // Provider transition banner when entering a new provider.
-            let name = provider_name_for_phase(phase);
-            if phase != Phase::Computing && self.current_provider != Some(name) {
-                self.current_provider = Some(name);
-                self.provider_index += 1;
-                if !self.json_mode {
-                    let sep = if self.use_ascii { "-" } else { "\u{2500}" };
-                    let banner = format!(
-                        "  {} Provider {}/{}: {} {}",
-                        sep.repeat(2),
-                        self.provider_index,
-                        self.provider_count,
-                        name,
-                        sep.repeat(30usize.saturating_sub(name.len()))
-                    );
-                    if self.use_colors {
-                        println!("{}", owo_colors::OwoColorize::dimmed(&banner));
-                    } else {
-                        println!("{}", banner);
-                    }
+            self.current_step += 1;
+            let text = self.label_for_phase(phase);
+            self.current_bar = Some(if self.is_progress_phase(phase) {
+                self.display.create_progress_bar(self.current_step, 0, text)
+            } else {
+                self.display.create_spinner(self.current_step, 0, text)
+            });
+        }
+        if let Some(bar) = &self.current_bar {
+            if self.is_progress_phase(phase) {
+                bar.set_position((progress.clamp(0., 1.) * 100.) as u64);
+                if let Some(job) = job {
+                    bar.set_message(job.progress_label(self.label_for_phase(phase), live));
                 }
             }
-
-            self.current_step = (self.current_step + 1).min(self.total_steps);
-            self.current_phase = Some(phase);
-
-            let label = self.label_for_phase(phase);
-            if self.is_progress_phase(phase) {
-                let bar =
-                    self.display
-                        .create_progress_bar(self.current_step, self.total_steps, label);
-                self.current_bar = Some(bar);
-            } else {
-                let spinner =
-                    self.display
-                        .create_spinner(self.current_step, self.total_steps, label);
-                self.current_bar = Some(spinner);
+        }
+        if progress >= 1. {
+            if let Some(bar) = self.current_bar.take() {
+                bar.finish_and_clear();
             }
-        }
-
-        // Update the active progress bar.
-        if let Some(ref bar) = self.current_bar {
-            if self.is_progress_phase(phase) {
-                let pct = (progress * 100.0).min(100.0) as u64;
-                bar.set_position(pct);
-            }
-        }
-
-        // Finish immediately once the phase reports completion.
-        if progress >= 1.0 {
-            self.finish_current();
-        }
-    }
-
-    fn finish_current(&mut self) {
-        if let Some(bar) = self.current_bar.take() {
-            bar.finish_and_clear();
-        }
-        if let Some(phase) = self.current_phase.take() {
-            let label = self.label_for_phase(phase);
-            self.display
-                .finish_step(self.current_step, self.total_steps, label);
+            self.current_phase = None;
         }
     }
 }
 
-/// Compute the running-provider count and the total number of phase steps for
-/// the header + the [step/total] display, mirroring the plan `speedtest::run`
-/// executes. Phase counts per provider: Cloudflare 3, NDT7 3, MSAK 3,
-/// LibreSpeed 3, fast.com 3, CacheFly 2 (download-only), Vultr 3, Apple 3,
-/// plus 1 for the final Computing step.
-fn plan_counts(fast: bool, skip_msak: bool, no_mlab: bool) -> (u32, u32) {
-    let primary = if skip_msak { 1 } else { 2 };
-    let count =
-        primary * if fast { 1 } else { 2 } + if no_mlab { 0 } else { 1 } + if fast { 0 } else { 4 };
-    (count, count * 3 + 1 - if fast { 0 } else { 3 })
-}
 #[tokio::main]
 async fn main() {
     let cli = SpeedQXCli::parse();
@@ -227,8 +147,6 @@ async fn main() {
         fastcom_duration: cli.fastcom_duration,
         latency_probes: cli.latency_probes,
         provider_set,
-        // In FAST mode the fixed subset (CF + NDT7 + MSAK) always runs; the
-        // skip flags only apply to the FULL run.
         msak_enabled: !cli.skip_msak,
         apple_enabled: !cli.skip_apple,
         use_colors,
@@ -237,109 +155,39 @@ async fn main() {
         ..SpeedTestConfig::default()
     };
 
-    let (provider_count, total_steps) =
-        plan_counts(fast, !cli.accept_mlab || cli.skip_msak, !cli.accept_mlab);
-
+    let policy = profile(cli.deep);
     if !json_mode {
         SpeedQXDisplay::new(use_ascii, use_colors, json_mode).print_header();
         println!(
             "  {} · up to {} seconds · up to {} payload bytes",
             if fast { "Quick" } else { "Deep" },
-            if fast { 90 } else { 300 },
-            config
-                .max_bytes
-                .unwrap_or(if fast { 5_000_000_000 } else { 20_000_000_000 })
+            policy.cap_ms / 1000,
+            config.max_bytes.unwrap_or(policy.default_max_bytes)
         );
         if cli.accept_mlab {
             println!("  M-Lab publishes measurement results and your IP address.");
         } else {
-            println!("  Cloudflare is the only primary source. Add --accept-mlab to consent to M-Lab data publication.");
+            println!("  M-Lab is off. Cloudflare and Clouvider are eligible without sharing results with M-Lab.");
         }
         println!();
     }
-    let state = Arc::new(Mutex::new(DisplayState {
+    let state = Mutex::new(DisplayState {
         display: SpeedQXDisplay::new(use_ascii, use_colors, json_mode),
         current_phase: None,
         current_bar: None,
         current_step: 0,
-        total_steps,
-        provider_count,
-        provider_index: 0,
-        current_provider: None,
-        use_colors,
-        use_ascii,
-        json_mode,
-    }));
-
-    // Provider completion callback — prints a summary after each provider.
-    let summary_colors = use_colors;
-    let summary_ascii = use_ascii;
-    let summary_json = json_mode;
-    let on_complete: ProviderCompleteCallback = Arc::new(move |result| {
-        if summary_json {
-            return;
-        }
-
-        let sep = if summary_ascii {
-            "---"
-        } else {
-            "\u{2500}\u{2500}\u{2500}"
-        };
-
-        let dl = result
-            .download_mbps
-            .map(|d| format!("{} \u{2193}", format_mbps(d)))
-            .unwrap_or_else(|| "N/A \u{2193}".to_string());
-        let ul = result
-            .upload_mbps
-            .map(|u| format!("{} \u{2191}", format_mbps(u)))
-            .unwrap_or_else(|| "N/A \u{2191}".to_string());
-        let ping = result
-            .ping_ms
-            .map(|p| format!(" ({}ms)", p.round() as u64))
-            .unwrap_or_default();
-
-        if let Some(ref err) = result.error {
-            if summary_colors {
-                println!(
-                    "  {} {}: {} {}",
-                    sep,
-                    result.provider,
-                    owo_colors::OwoColorize::red(&err.as_str()),
-                    sep
-                );
-            } else {
-                println!("  {} {}: {} {}", sep, result.provider, err, sep);
-            }
-        } else if summary_colors {
-            println!(
-                "  {} {}: {} / {}{} {}",
-                sep,
-                owo_colors::OwoColorize::bold(&result.provider.as_str()),
-                owo_colors::OwoColorize::green(&dl.as_str()),
-                owo_colors::OwoColorize::cyan(&ul.as_str()),
-                owo_colors::OwoColorize::dimmed(&ping.as_str()),
-                sep
-            );
-        } else {
-            println!(
-                "  {} {}: {} / {}{} {}",
-                sep, result.provider, dl, ul, ping, sep
-            );
-        }
-        println!();
     });
-
-    let state_clone = state.clone();
     let cancellation = config.cancel.clone();
-    let running = nd_300::speedtest::run(
+    let running = run_detailed(
         config,
-        move |phase, progress| {
-            if let Ok(mut s) = state_clone.lock() {
-                s.handle_phase(phase, progress);
+        move |phase, pct, job, live| {
+            if !json_mode {
+                if let Ok(mut state) = state.lock() {
+                    state.handle_phase(phase, pct, job, live);
+                }
             }
         },
-        Some(on_complete),
+        None,
     );
     tokio::pin!(running);
     let result = tokio::select! {
@@ -365,8 +213,7 @@ async fn main() {
     if cancellation.load(std::sync::atomic::Ordering::Relaxed) {
         std::process::exit(130);
     }
-    // Honest exit code: non-zero when no provider produced positive throughput
-    // in either direction (mirrors diagnostics/speed.rs).
+    // An established stall is a measured zero. Missing evidence is different.
     let measured = result
         .measurement
         .as_ref()

@@ -1398,7 +1398,7 @@ fn speed(v: &Value) -> Vec<ReportGroup> {
             let direction = &measurement[key];
             let mut g = empty_group(title);
             // The zero-valued compatibility aliases cannot represent missing
-            // measurements. The nullable v5 estimates are authoritative.
+            // measurements. The nullable estimates are authoritative.
             row(
                 &mut g,
                 "Throughput",
@@ -1410,6 +1410,9 @@ fn speed(v: &Value) -> Vec<ReportGroup> {
                 "Qualification",
                 match text(direction, "qualification").as_deref() {
                     Some("measured") => "Measured sustained throughput".to_string(),
+                    Some("provisional") if direction.get("contributors").is_some() => {
+                        "Provisional. At least one disputed rate was not verified.".to_string()
+                    }
                     Some("provisional") => {
                         "Provisional; short window or unconfirmed receiver accounting".to_string()
                     }
@@ -1417,13 +1420,39 @@ fn speed(v: &Value) -> Vec<ReportGroup> {
                     Some(other) => other.replace(['_', '-'], " "),
                 },
             );
-            unit(
-                &mut g,
-                direction,
-                "ceilingMbps",
-                "Repeatable ceiling",
-                "Mbps",
-            );
+            if direction.get("contributors").is_some() {
+                for c in list(direction, "contributors") {
+                    if let (Some(mbps), Some(weight)) = (num(c, "mbps"), num(c, "weight")) {
+                        let source = name(c, "network", "Network");
+                        let rule = if c.get("medianOf").is_some() {
+                            " · median of three"
+                        } else {
+                            ""
+                        };
+                        row(
+                            &mut g,
+                            &source,
+                            format!("{mbps:.2} Mbps · {:.1}%{rule}", weight * 100.),
+                        );
+                    }
+                }
+                let label = match num(direction, "ceilingMbps") {
+                    Some(speed) => format!(
+                        "{speed:.2} Mbps via {}",
+                        name(&direction["fastest"], "network", "unknown")
+                    ),
+                    None => "Unconfirmed. Two passes must agree within 10% on one route.".into(),
+                };
+                row(&mut g, "Fastest repeatable", label);
+            } else {
+                unit(
+                    &mut g,
+                    direction,
+                    "ceilingMbps",
+                    "Repeatable ceiling",
+                    "Mbps",
+                );
+            }
             if let Some(ms) = num(direction, "measuredMs").filter(|ms| *ms > 0.0) {
                 row(
                     &mut g,
@@ -1533,7 +1562,34 @@ fn speed(v: &Value) -> Vec<ReportGroup> {
         warnings(&mut g, list(v, "warnings"));
         output.push(g);
     }
-    if let Some(latency) = v.get("http_latency").filter(|l| l.is_object()) {
+    if let Some(latency) = v.pointer("/measurement/latency").filter(|l| l.is_object()) {
+        let mut g = empty_group("HTTP round-trip latency");
+        for (key, label) in [("ping", "Idle ping"), ("jitter", "Jitter (P95 minus P50)")] {
+            row(
+                &mut g,
+                label,
+                fmt_unit(latency, key, "ms").unwrap_or_else(|| "Unavailable".into()),
+            );
+        }
+        for (key, label) in [("download", "During download"), ("upload", "During upload")] {
+            let loaded = &latency[key];
+            let value = match (num(loaded, "ms"), num(loaded, "delta")) {
+                (Some(ms), Some(change)) => format!("{ms:.2} ms · {change:+.2} ms vs matched idle"),
+                _ => "Unavailable".into(),
+            };
+            row(&mut g, label, value);
+        }
+        row(
+            &mut g,
+            "HTTP failures",
+            format!(
+                "{} of {} requests · packet loss unknown",
+                count(latency, "failures").unwrap_or_default(),
+                count(latency, "attempts").unwrap_or_default()
+            ),
+        );
+        output.push(g);
+    } else if let Some(latency) = v.get("http_latency").filter(|l| l.is_object()) {
         let mut g = empty_group("HTTP round-trip latency");
         for (key, label) in [
             ("idle", "Idle median"),
@@ -1711,6 +1767,33 @@ mod tests {
             json!({"assessment":"Checks inconclusive","hijack_detected":null,"dnssec_validating":null,"resolvers":[]}),
         );
         assert!(dns.contains("DNSSEC validation: Unknown / inconclusive"));
+    }
+
+    #[test]
+    fn disputed_rates_and_matched_delays_survive_the_technician_view() {
+        let result = rendered(
+            "speed",
+            json!({
+                "methodology_version":"6.2","provider_set":"fast",
+                "measurement":{
+                    "download":{"sustainedMbps":59.54,"qualification":"provisional","contributors":[
+                        {"network":"Cloudflare","mbps":1.68,"weight":0.5},
+                        {"network":"M-Lab","mbps":117.39,"weight":0.5,"medianOf":[3.4,117.39,138.89]}
+                    ]},
+                    "upload":{"sustainedMbps":50.48,"qualification":"provisional","contributors":[],
+                        "ceilingMbps":105.59,"fastest":{"network":"M-Lab"}},
+                    "latency":{"ping":117.15,"jitter":100.77,"download":{"ms":246.9,"delta":129.75},"failures":2,"attempts":115}
+                },
+                "http_latency":{"idle":[9999]}
+            }),
+        );
+        assert!(result.contains("Provisional"));
+        assert!(result.contains("117.39 Mbps · 50.0% · median of three"));
+        assert!(result.contains("Unconfirmed"));
+        assert!(result.contains("105.59 Mbps via M-Lab"));
+        assert!(result.contains("+129.75 ms vs matched idle"));
+        assert!(result.contains("2 of 115 requests"));
+        assert!(!result.contains("9999"));
     }
 
     #[test]

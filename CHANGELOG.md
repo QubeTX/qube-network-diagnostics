@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [4.3.0] - 2026-12-29
+
+### Improved
+
+- ND-300 and speedqx now use SpeedQX 6.2. Quick checks Cloudflare and Clouvider or consenting M-Lab MSAK. Differences over 20% trigger rechecks of both networks within the remaining budget. Unverified rates are marked provisional.
+- Give each network one vote. Correct an outlying Quick base rate only after two consistent checks on the same route. Require independent passes within 10% for fastest repeatable. Deep reverses its second round and can use additional download networks.
+- Measure ping and jitter per HTTP reference and compare loaded latency with matched idle readings. Show pass roles, a rolling live rate in Mbps, network weights and the evidence behind each result. Preserve historical v5 replay.
+
+### Fixed
+
+- Wait for pending upload receipts at the data limit. Reject premature socket closures and invalid or expired receiver data. Bound discovery responses and respect rate limits.
+- Align the diagnostic timeout with the ten-minute Deep limit, report decimal data budgets consistently and explain when a limit prevented a reading.
+
 ## [4.2.2] - 2026-12-13
 
 ### Fixed
