@@ -7,6 +7,12 @@ For the technical version with versions, file paths, and PR links, see [CHANGELO
 ---
 
 
+## December 29, 2026 — Clearer updates
+
+### Improved
+
+- When you run several updates together, each tool now names itself at the start and tells you how its update ended.
+
 ## December 29, 2026 — More reliable speed tests
 
 **Improved**

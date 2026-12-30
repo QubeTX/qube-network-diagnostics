@@ -572,6 +572,8 @@ for the exact file policy and release safeguards.
 
 ## Self-Update
 
+The first and last status lines name the command you ran, so you can tell where one update ends and the next begins. Both `nd300 update` and `speedqx update` update the installed pair. Running either one is enough.
+
 Both binaries support self-updating to the latest release. Either form works:
 
 ```sh
