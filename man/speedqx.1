@@ -4,15 +4,15 @@
 .SH NAME
 speedqx \- SpeedQX Internet Speed Test \- QubeTX Developer Tools
 .SH SYNOPSIS
-\fBspeedqx\fR [\fB\-\-deep\fR] [\fB\-\-max\-bytes\fR] [\fB\-\-accept\-mlab\fR] [\fB\-\-json\fR] [\fB\-\-ascii\fR] [\fB\-\-no\-color\fR] [\fB\-\-duration\fR] [\fB\-\-fastcom\-duration\fR] [\fB\-\-latency\-probes\fR] [\fB\-\-fast\fR] [\fB\-\-skip\-msak\fR] [\fB\-\-skip\-apple\fR] [\fB\-\-update\fR] [\fB\-v\fR|\fB\-\-version\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIsubcommands\fR]
+\fBspeedqx\fR [\fB\-\-deep\fR] [\fB\-\-max\-bytes\fR] [\fB\-\-accept\-mlab\fR] [\fB\-\-json\fR] [\fB\-\-ascii\fR] [\fB\-\-no\-color\fR] [\fB\-\-duration\fR] [\fB\-\-fastcom\-duration\fR] [\fB\-\-latency\-probes\fR] [\fB\-\-quick\fR] [\fB\-\-skip\-msak\fR] [\fB\-\-skip\-apple\fR] [\fB\-\-update\fR] [\fB\-v\fR|\fB\-\-version\fR] [\fB\-h\fR|\fB\-\-help\fR] [\fIsubcommands\fR]
 .SH DESCRIPTION
 SpeedQX Internet Speed Test \- QubeTX Developer Tools
 .PP
-Sustained application throughput on this device and path (Methodology v6.2). Quick is the default, capped at 90 seconds. \-\-deep repeats the primary measurement and adds supplementary sources within ten minutes. Quick measures Cloudflare plus Clouvider or consenting M\-Lab MSAK. Disagreements over 20% trigger rechecks of both networks. Deep adds download routes and can check NDT7 separately. M\-Lab requires \-\-accept\-mlab because it publishes measurement results and IP addresses.
+Sustained application throughput on this device and path (Methodology v6.2). Open speedqx in a terminal to choose Quick, Deep or Configure. Direct and noninteractive runs default to Quick, capped at 90 seconds. \-\-deep repeats the primary measurement and adds supplementary sources within ten minutes. Quick measures Cloudflare plus Clouvider or consenting M\-Lab MSAK. Disagreements over 20% trigger rechecks of both networks. Deep adds download routes and can check NDT7 separately. M\-Lab publishes measurement results and IP addresses. Configure saves permission only for menu runs. Use \-\-accept\-mlab to allow M\-Lab for a single direct run.
 .SH OPTIONS
 .TP
 \fB\-\-deep\fR
-Deep measurement (ten\-minute cap; Quick is the default)
+Start Deep immediately (ten\-minute cap)
 .TP
 \fB\-\-max\-bytes\fR \fI<MAX_BYTES>\fR
 Synthetic payload budget in bytes (default: Quick 5 GB, Deep 20 GB)
@@ -46,8 +46,8 @@ Legacy fast.com duration alias; v6.2 uses a bounded supplementary schedule
 \fB\-\-latency\-probes\fR \fI<LATENCY_PROBES>\fR [default: 20]
 Legacy probe\-count alias; v6.2 targets 20 Quick or 40 Deep replies per reference
 .TP
-\fB\-\-fast\fR
-Alias for Quick, the default 90\-second profile
+\fB\-\-quick\fR
+Start Quick immediately (90\-second cap)
 .TP
 \fB\-\-skip\-msak\fR
 Skip the M\-Lab MSAK multi\-stream provider
@@ -60,6 +60,9 @@ Legacy alias; Apple networkQuality is outside the common v6.2 profile
 Check for updates and install the latest version (legacy flag form of `speedqx update`)
 .SH SUBCOMMANDS
 .TP
+speedqx\-config(1)
+Configure M\-Lab permission for menu tests without starting a test
+.TP
 speedqx\-update(1)
 Check for updates and install the latest release
 .TP
@@ -67,7 +70,9 @@ speedqx\-help(1)
 Print this message or the help of the given subcommand(s)
 .SH EXTRA
 EXAMPLES:
-  speedqx                          Quick test
+  speedqx                          Choose Quick, Deep or Configure
+  speedqx config                   Manage M\-Lab permission without testing
+  speedqx \-\-quick                  Run Quick immediately
   speedqx \-\-accept\-mlab            Quick with M\-Lab
   speedqx \-\-deep \-\-accept\-mlab     Deep, ten\-minute cap
   speedqx \-\-max\-bytes 1000000000   Limit synthetic payload to 1 GB

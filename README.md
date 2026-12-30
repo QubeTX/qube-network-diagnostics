@@ -203,9 +203,18 @@ nd300 fix --help    # subcommand-specific help
 
 ### speedqx — Standalone Speed Test
 
+Run `speedqx` in a terminal to choose **Quick**, **Deep** or **Configure**. Press 1, 2 or 3, or use the arrow keys and Enter. Press Q to quit without testing. In a small terminal, type the number and press Enter.
+
+Quick compares two networks within 90 seconds and a 5 GB payload budget. Deep repeats the comparison and adds more routes, with limits of ten minutes and 20 GB.
+
+M-Lab is off by default. **M-Lab publishes your IP address and test results.** In Configure, choose **Allow and save** to opt in for future menu tests or **Off** to revoke permission. The menu shows the current choice. You can also run `speedqx config` to change it without starting a test.
+
+Test flags, JSON output and redirected input or output skip the menu. These runs default to Quick and require `--accept-mlab` for each run that uses M-Lab. The saved choice has no effect on `nd300`.
+
 ```sh
-# Quick, 90-second overall cap, Cloudflare and Clouvider without M-Lab
-speedqx
+# Start either test directly without M-Lab
+speedqx --quick
+speedqx --deep
 
 # Common two-network comparison; M-Lab publishes IP addresses and results
 speedqx --accept-mlab
@@ -305,8 +314,8 @@ For Windows MSI updates, ND-300 reports elapsed time while Windows Installer run
 | `--json` | Output results as JSON |
 | `--ascii` | Use ASCII characters instead of Unicode box-drawing |
 | `--no-color` | Disable colored output |
-| `--deep` | Ten-minute Deep profile; Quick is the default |
-| `--fast` | Explicit alias for the default Quick profile |
+| `--deep` | Run Deep directly with a ten-minute cap |
+| `--quick`, `--fast` | Run Quick directly with a 90-second cap |
 | `--accept-mlab` | Consent to M-Lab publication of results and IP addresses |
 | `--max-bytes <BYTES>` | Override the default 5 GB Quick / 20 GB Deep payload budget |
 | `--duration <VALUE>` | Legacy parse-compatible option; fixed v6.2 profile schedule applies |
@@ -716,7 +725,7 @@ Older releases could emit `installer_pwsh`; current releases use
 
 Both commands use [SpeedQX 6.2](docs/METHODOLOGY-v6.md). Quick normally compares Cloudflare and Clouvider. With explicit publication consent, M-Lab MSAK can take the second slot. When speeds differ by over 20%, the test rechecks both routes within the remaining time and data budget. Unresolved speeds are marked provisional. A repeatable rate needs independent passes on one route within 10%.
 
-Quick stops at 90 seconds or 5 GB by default. Deep reverses the network order for a second round, adds download routes and allows up to ten minutes or 20 GB. Use `--max-bytes` for a custom ceiling. M-Lab publishes IP addresses and measurement results. All M-Lab discovery and transfers require `--accept-mlab`. NDT7 is a separate single-stream diagnostic in Deep.
+Quick stops at 90 seconds or 5 GB by default. Deep reverses the network order for a second round, adds download routes and allows up to ten minutes or 20 GB. Use `--max-bytes` for a custom ceiling. M-Lab publishes IP addresses and measurement results. M-Lab discovery and transfers require permission through Configure for menu tests or `--accept-mlab` for direct runs. NDT7 is a separate single-stream diagnostic in Deep.
 
 The [v5 contract](METHODOLOGY.md) and replay stay available for historical results.
 

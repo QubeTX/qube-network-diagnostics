@@ -23,6 +23,8 @@ use crate::render::workspace::{
     wrap_text,
 };
 
+pub mod speedqx;
+
 const MAX_SETTINGS_BYTES: u64 = 16 * 1024;
 const SETTINGS_VERSION: u8 = 1;
 
@@ -36,10 +38,10 @@ pub struct Preferences {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Stored {
+struct Stored<P> {
     version: u8,
     #[serde(flatten)]
-    preferences: Preferences,
+    preferences: P,
 }
 
 /// Resolve the current account's settings. Under sudo, the validated invoking
@@ -72,9 +74,13 @@ pub fn load() -> io::Result<Preferences> {
 }
 
 fn read(path: &Path) -> io::Result<Preferences> {
+    read_settings(path)
+}
+
+fn read_settings<P: serde::de::DeserializeOwned + Default>(path: &Path) -> io::Result<P> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Preferences::default()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(P::default()),
         Err(error) => return Err(error),
     };
     if !metadata.is_file() || metadata.len() > MAX_SETTINGS_BYTES {
@@ -121,7 +127,7 @@ fn read(path: &Path) -> io::Result<Preferences> {
             "Settings exceed 16 KiB",
         ));
     }
-    let stored: Stored = serde_json::from_slice(&bytes)
+    let stored: Stored<P> = serde_json::from_slice(&bytes)
         .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
     if stored.version != SETTINGS_VERSION {
         return Err(io::Error::new(
@@ -136,7 +142,7 @@ fn save(preferences: Preferences) -> io::Result<()> {
     write(&path()?, preferences)
 }
 
-fn write(path: &Path, preferences: Preferences) -> io::Result<()> {
+fn write(path: &Path, preferences: impl Serialize) -> io::Result<()> {
     let bytes = serde_json::to_vec_pretty(&Stored {
         version: SETTINGS_VERSION,
         preferences,

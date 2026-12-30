@@ -7,7 +7,7 @@ Both `nd300` and `speedqx` use the same Rust engine. The [website rules](https:/
 | Quick | One 10 s pass per direction and network | 20 | 5 GB | 90 s |
 | Deep | Two 12 s passes in opposite network order | 40 | 20 GB | 600 s |
 
-Quick starts with Cloudflare and Clouvider. With explicit publication consent, M-Lab MSAK can replace Clouvider. If a direction has fewer than two usable results, Clouvider can fill the gap. Quick can retry a missing direction after a transient failure. An HTTP 429 stops further requests to the affected service. Deep can also measure downloads from CacheFly, Vultr and Netflix. M-Lab NDT7 remains a separate single-stream diagnostic. M-Lab publishes IP addresses and measurement results. Discovery and transfers require `--accept-mlab`.
+Quick starts with Cloudflare and Clouvider. With explicit publication consent, M-Lab MSAK can replace Clouvider. If a direction has fewer than two usable results, Clouvider can fill the gap. Quick can retry a missing direction after a transient failure. An HTTP 429 stops further requests to the affected service. Deep can also measure downloads from CacheFly, Vultr and Netflix. M-Lab NDT7 remains a separate single-stream diagnostic. M-Lab publishes IP addresses and measurement results. For tests started from the SpeedQX menu, discovery and transfers require explicit permission in Configure. Direct commands and ND-300 require `--accept-mlab` on each run.
 
 ## Reading the result
 
